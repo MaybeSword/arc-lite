@@ -30,7 +30,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var savedBlockedNoticeShown = false
     private var lifecycleTimer: Timer?
     private var memoryPressure: DispatchSourceMemoryPressure?
-    private var closedTabs: [(URL, Int)] = []
+    /// Closed Today tabs by Space name, so a reopen never lands in another Space's cookie jar.
+    private var closedTabs: [(URL, String)] = []
     private var sidebarShown = true
     private var saveWork: DispatchWorkItem?
     private var faviconCache: [String: NSImage] = [:]
@@ -106,6 +107,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
             self?.applyTheme()
         }
     }
+
+    var isWindowVisible: Bool { window.isVisible }
 
     func showWindow() {
         window.makeKeyAndOrderFront(nil)
@@ -268,8 +271,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if u.isEmpty { commandBar.show(newTab: true) } else { navigate(u, newTab: true) }
         case "close-tab": if let t = activeTab { close(t) }
         case "reopen-closed-tab":
-            if let (url, si) = closedTabs.popLast() {
-                switchSpace(to: min(si, spaces.count - 1)); openTab(url: url)
+            if let (url, name) = closedTabs.popLast() {
+                guard let si = spaces.firstIndex(where: { $0.spec.name == name }) else {
+                    showNotice("Can't reopen: the Space \(name) is gone"); return
+                }
+                switchSpace(to: si); openTab(url: url)
             }
         case "reload": if let t = activeTab { if t.webView == nil { select(t) } else { wv?.reload() } }
         case "hard-reload": wv?.reloadFromOrigin()
@@ -438,7 +444,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if wasActive { sp.activeTabID = sp.today.last?.id }
         } else {
             let keep = config.int("closed-tab-history")
-            if let u = tab.url, keep > 0 { closedTabs.append((u, spaces.firstIndex { $0 === sp } ?? 0)) }
+            if let u = tab.url, keep > 0 { closedTabs.append((u, sp.spec.name)) }
             if closedTabs.count > keep { closedTabs.removeFirst(closedTabs.count - keep) }
             let order = sp.pinned + sp.today.reversed()
             let idx = order.firstIndex { $0 === tab } ?? 0
