@@ -30,8 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var signalSources: [DispatchSourceSignal] = []
     private func installMeasurementSignals() {
         guard CLI.openURLsFile != nil else { return }
-        for (sig, act) in [(SIGUSR1, { [weak self] in for u in CLI.urlsToOpen() { self?.browser.selectOrOpen(url: u) } }),
-                           (SIGUSR2, { [weak self] in self?.browser.closeAllUnpinnedTabs() })] as [(Int32, () -> Void)] {
+        for (sig, act) in [(SIGUSR1, { [weak self] in for u in CLI.urlsToOpen() { self?.browser?.selectOrOpen(url: u) } }),
+                           (SIGUSR2, { [weak self] in self?.browser?.closeAllUnpinnedTabs() })] as [(Int32, () -> Void)] {
             signal(sig, SIG_IGN)
             let src = DispatchSource.makeSignalSource(signal: sig, queue: .main)
             src.setEventHandler { act(); Log.write("measurement signal \(sig) handled") }
