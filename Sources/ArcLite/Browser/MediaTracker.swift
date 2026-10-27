@@ -1,0 +1,52 @@
+import WebKit
+
+/// Tracks whether a page is playing audible media, so the lifecycle never freezes or discards it.
+/// A tiny user script in every frame reports changes of "is any unmuted <audio>/<video> playing"
+/// through a script message. Each frame has a random id; a tab is playing while any frame says so.
+enum MediaTracker {
+    static let handlerName = "arcliteMedia"
+
+    static let script = WKUserScript(source: """
+    (() => {
+      const id = Math.random().toString(36).slice(2);
+      let last = false, timer = 0;
+      const playing = () => Array.from(document.querySelectorAll('audio,video'))
+        .some(m => !m.paused && !m.ended && !m.muted && m.volume > 0 && m.readyState > 2);
+      const report = () => {
+        timer = 0;
+        const now = playing();
+        if (now === last) return;
+        last = now;
+        try { window.webkit.messageHandlers.\(handlerName).postMessage({ id, playing: now }); } catch (e) {}
+      };
+      const schedule = () => { if (!timer) timer = setTimeout(report, 250); };
+      for (const e of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange'])
+        document.addEventListener(e, schedule, true);
+      addEventListener('pagehide', () => { if (last) { last = false;
+        try { window.webkit.messageHandlers.\(handlerName).postMessage({ id, playing: false }); } catch (e) {} } });
+    })();
+    """, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+
+    /// Installs the script and handler on a configuration (child windows inherit the controller).
+    static func install(on cfg: WKWebViewConfiguration, handler: WKScriptMessageHandler) {
+        let ucc = cfg.userContentController
+        ucc.addUserScript(script)
+        ucc.removeScriptMessageHandler(forName: handlerName)
+        ucc.add(WeakScriptHandler(handler), name: handlerName)
+    }
+
+    /// Parses a message into (frame id, playing).
+    static func parse(_ body: Any) -> (String, Bool)? {
+        guard let d = body as? [String: Any], let id = d["id"] as? String, let p = d["playing"] as? Bool else { return nil }
+        return (id, p)
+    }
+}
+
+/// WKUserContentController retains its handlers; this breaks the cycle.
+final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ t: WKScriptMessageHandler) { target = t }
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        target?.userContentController(c, didReceive: m)
+    }
+}

@@ -112,6 +112,10 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `tab-freeze-exclude` | string | *(unset)* | Domain never frozen or discarded (subdomains included). *Repeatable.* |
 | `tab-archive-timeout` | duration (e.g. 90s, 15m, 1h) | `12h` | Today (unpinned) tabs unused this long are closed, like Arc. 0 = never. |
 | `tab-lazy-restore` | bool | `true` | Restored tabs load only when first selected. |
+| `tab-lifecycle-interval` | duration (e.g. 90s, 15m, 1h) | `30s` | How often background tabs are checked for freezing, discarding and archiving. Minimum 1s. |
+| `tab-discard-on-memory-pressure` | bool | `true` | When macOS reports memory pressure, unload least recently used background tabs. |
+| `tab-memory-pressure-keep` | integer 0...100 | `2` | Background tabs kept loaded on a memory pressure warning (most recently used). Critical pressure keeps none. |
+| `tab-discard-keep-history` | bool | `true` | Discarded tabs remember back/forward history and scroll position and restore them when reloaded. |
 
 ### Spaces
 

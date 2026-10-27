@@ -1,6 +1,14 @@
 import Foundation
 
 enum CLI {
+    /// --open-urls-file PATH (hidden, for measurements): one URL per line, opened at launch.
+    static var openURLsFile: URL?
+
+    static func urlsToOpen() -> [URL] {
+        guard let f = openURLsFile, let text = try? String(contentsOf: f, encoding: .utf8) else { return [] }
+        return text.split(whereSeparator: \.isNewline).compactMap { URL(string: $0.trimmingCharacters(in: .whitespaces)) }
+    }
+
     /// Handles CLI flags. Returns an exit code, or nil to launch the app.
     static func run(_ args: [String]) -> Int32? {
         func out(_ s: String) { FileHandle.standardOutput.write(s.data(using: .utf8)!) }

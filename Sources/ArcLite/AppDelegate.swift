@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildMenu()
         browser = BrowserController()
         browser.showWindow()
+        for u in CLI.urlsToOpen() { browser.openTab(url: u) }
         // Notices from the first load were sent before the window existed.
         if let first = diags.first {
             browser.showNotice(diags.count == 1 ? first.description : "\(first.description) (+\(diags.count - 1) more, see log)")

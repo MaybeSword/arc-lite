@@ -201,6 +201,18 @@ enum Schema {
                   category: "Tabs"),
         OptionDef(key: "tab-lazy-restore", kind: .bool, defaults: ["true"],
                   description: "Restored tabs load only when first selected.", category: "Tabs"),
+        OptionDef(key: "tab-lifecycle-interval", kind: .duration, defaults: ["30s"],
+                  description: "How often background tabs are checked for freezing, discarding and archiving. Minimum 1s.",
+                  category: "Tabs"),
+        OptionDef(key: "tab-discard-on-memory-pressure", kind: .bool, defaults: ["true"],
+                  description: "When macOS reports memory pressure, unload least recently used background tabs.",
+                  category: "Tabs"),
+        OptionDef(key: "tab-memory-pressure-keep", kind: .int(0...100), defaults: ["2"],
+                  description: "Background tabs kept loaded on a memory pressure warning (most recently used). Critical pressure keeps none.",
+                  category: "Tabs"),
+        OptionDef(key: "tab-discard-keep-history", kind: .bool, defaults: ["true"],
+                  description: "Discarded tabs remember back/forward history and scroll position and restore them when reloaded.",
+                  category: "Tabs"),
 
         // Spaces
         OptionDef(key: "space", kind: .custom("Name,color|auto,emoji", validateSpace),
