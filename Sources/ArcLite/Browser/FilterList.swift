@@ -1,0 +1,207 @@
+import Foundation
+
+/// Converts Adblock Plus style filter lists (EasyList, EasyPrivacy) to WebKit content rule JSON.
+/// Covers the common subset: network rules with ||, |, ^ and *, exceptions (@@), the usual options,
+/// and element hiding (##). Rules it cannot express exactly are skipped, never guessed.
+enum FilterList {
+    /// Bumped when the conversion changes, so cached compiled lists are rebuilt.
+    static let converterVersion = 1
+
+    struct Result {
+        /// Block and hide rules, in list order.
+        var rules: [[String: Any]] = []
+        /// Exceptions (ignore-previous-rules). They only cancel rules before them in the same compiled
+        /// list, so every chunk ends with all of them.
+        var exceptions: [[String: Any]] = []
+        var skipped = 0
+    }
+
+    /// Selectors per element hiding rule. One rule per selector would be slow; one huge rule fails
+    /// entirely if a single selector is bad.
+    static let selectorsPerRule = 250
+
+    static func convert(_ text: String) -> Result {
+        var r = Result()
+        var generic: [String] = []
+        var genericExceptions: [String: [String]] = [:]
+        var specific: [String: [String]] = [:]   // domains key -> selectors
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") { continue }
+            if let hide = line.range(of: "##") {
+                let domains = String(line[..<hide.lowerBound]), sel = String(line[hide.upperBound...])
+                guard selectorIsSafe(sel) else { r.skipped += 1; continue }
+                if domains.isEmpty { generic.append(sel) } else { specific[domains, default: []].append(sel) }
+                continue
+            }
+            if let ex = line.range(of: "#@#") {
+                let domains = String(line[..<ex.lowerBound]), sel = String(line[ex.upperBound...])
+                if domains.isEmpty { genericExceptions[sel] = ["*"] } else {
+                    genericExceptions[sel, default: []] += domains.split(separator: ",").map { String($0) }.filter { !$0.hasPrefix("~") }
+                }
+                continue
+            }
+            // Other cosmetic syntaxes (#?#, #$#, #%#, $$) are scripts or procedural: not supported.
+            if line.contains("#?#") || line.contains("#$#") || line.contains("#%#") || line.contains("$$") { r.skipped += 1; continue }
+            if let rule = network(line) {
+                if (rule["action"] as? [String: Any])?["type"] as? String == "ignore-previous-rules" { r.exceptions.append(rule) }
+                else { r.rules.append(rule) }
+            } else {
+                r.skipped += 1
+            }
+        }
+
+        // Generic hiding: selectors with domain exceptions get their own rules that skip those domains.
+        var plain: [String] = []
+        var except: [String: [String]] = [:]
+        for sel in generic {
+            guard let ex = genericExceptions[sel] else { plain.append(sel); continue }
+            if ex.contains("*") { continue }
+            except[ex.sorted().joined(separator: ","), default: []].append(sel)
+        }
+        for chunk in stride(from: 0, to: plain.count, by: selectorsPerRule) {
+            r.rules.append(hide(Array(plain[chunk..<min(chunk + selectorsPerRule, plain.count)]), domains: nil, unless: nil))
+        }
+        for (doms, sels) in except.sorted(by: { $0.key < $1.key }) {
+            r.rules.append(hide(sels, domains: nil, unless: doms.split(separator: ",").map { "*" + $0 }))
+        }
+        for (doms, sels) in specific.sorted(by: { $0.key < $1.key }) {
+            let parts = doms.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            let yes = parts.filter { !$0.hasPrefix("~") }, no = parts.filter { $0.hasPrefix("~") }.map { String($0.dropFirst()) }
+            // WebKit can't combine if-domain and unless-domain in one trigger.
+            guard yes.allSatisfy(isPlainDomain), no.allSatisfy(isPlainDomain), yes.isEmpty || no.isEmpty else { r.skipped += sels.count; continue }
+            let kept = sels.filter { s in !(genericExceptions[s]?.contains { yes.contains($0) } ?? false) }
+            guard !kept.isEmpty else { continue }
+            r.rules.append(hide(kept, domains: yes.isEmpty ? nil : yes.map { "*" + $0 }, unless: no.isEmpty ? nil : no.map { "*" + $0 }))
+        }
+        return r
+    }
+
+    private static func hide(_ selectors: [String], domains: [String]?, unless: [String]?) -> [String: Any] {
+        var trigger: [String: Any] = ["url-filter": ".*"]
+        if let domains { trigger["if-domain"] = domains }
+        if let unless { trigger["unless-domain"] = unless }
+        return ["trigger": trigger, "action": ["type": "css-display-none", "selector": selectors.joined(separator: ", ")]]
+    }
+
+    /// Plain CSS only: no procedural pseudo-classes, no characters that could break out of the list.
+    static func selectorIsSafe(_ s: String) -> Bool {
+        guard !s.isEmpty, s.count < 500, s.allSatisfy({ $0.isASCII && $0 != "{" && $0 != "}" && $0 != "\\" }) else { return false }
+        for bad in [":-abp-", ":has(", ":has-text(", ":contains(", ":xpath(", ":matches-css", ":upward(", ":remove(", ":style(", ":watch-attr(", ":min-text-length(", ":nth-ancestor(", ":matches-path(", ":others(", ":if(", ":if-not("] where s.contains(bad) {
+            return false
+        }
+        // Unbalanced brackets or quotes would make WebKit reject the whole list.
+        var depth = 0, quote: Character?
+        for c in s {
+            if let q = quote { if c == q { quote = nil }; continue }
+            switch c {
+            case "\"", "'": quote = c
+            case "[", "(": depth += 1
+            case "]", ")": depth -= 1; if depth < 0 { return false }
+            default: break
+            }
+        }
+        return depth == 0 && quote == nil && !s.hasPrefix(",") && !s.hasSuffix(",")
+    }
+
+    static func isPlainDomain(_ d: String) -> Bool {
+        !d.isEmpty && d.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") } && !d.hasPrefix(".")
+    }
+
+    private static let typeMap: [String: [String]] = [
+        "script": ["script"], "image": ["image"], "stylesheet": ["style-sheet"], "css": ["style-sheet"],
+        "font": ["font"], "media": ["media"], "xmlhttprequest": ["fetch"], "xhr": ["fetch"],
+        "websocket": ["websocket"], "ping": ["ping"], "popup": ["popup"], "other": ["other"],
+    ]
+
+    /// One network filter line, or nil if it can't be expressed.
+    static func network(_ line: String) -> [String: Any]? {
+        var p = Substring(line)
+        let exception = p.hasPrefix("@@")
+        if exception { p = p.dropFirst(2) }
+        var options: [String] = []
+        if let d = p.lastIndex(of: "$"), !p[p.index(after: d)...].contains("/") {
+            options = p[p.index(after: d)...].split(separator: ",").map { $0.lowercased() }
+            p = p[..<d]
+        }
+        var trigger: [String: Any] = [:]
+        var types: [String] = []
+        var subframeOnly = false
+        var documentException = false
+        for o in options {
+            switch o {
+            case "third-party", "3p": trigger["load-type"] = ["third-party"]
+            case "~third-party", "1p", "first-party": trigger["load-type"] = ["first-party"]
+            case "match-case": trigger["url-filter-is-case-sensitive"] = true
+            case "important": break
+            case "subdocument", "frame": subframeOnly = true
+            case "document", "doc": if exception { documentException = true } else { return nil }
+            case let o where typeMap[o] != nil: types += typeMap[o]!
+            case let o where o.hasPrefix("domain="):
+                let doms = o.dropFirst(7).split(separator: "|").map(String.init)
+                let yes = doms.filter { !$0.hasPrefix("~") }, no = doms.filter { $0.hasPrefix("~") }.map { String($0.dropFirst()) }
+                guard yes.isEmpty || no.isEmpty, yes.allSatisfy(isPlainDomain), no.allSatisfy(isPlainDomain) else { return nil }
+                if !yes.isEmpty { trigger["if-domain"] = yes.map { "*" + $0 } }
+                if !no.isEmpty { trigger["unless-domain"] = no.map { "*" + $0 } }
+            default: return nil   // redirect, csp, removeparam, ~script and the rest
+            }
+        }
+        if subframeOnly {
+            // Frames only when that's all the rule is about; otherwise the frame part is dropped.
+            if types.isEmpty { types = ["document"]; trigger["load-context"] = ["child-frame"] }
+        }
+        if !types.isEmpty { trigger["resource-type"] = Array(Set(types)).sorted() }
+
+        let pattern = String(p)
+        if documentException {
+            // "@@||site.example^$document": the whole site is allowed.
+            guard pattern.hasPrefix("||"), let host = Optional(pattern.dropFirst(2).trimmingCharacters(in: CharacterSet(charactersIn: "^/"))),
+                  isPlainDomain(host), trigger["if-domain"] == nil else { return nil }
+            trigger = ["url-filter": ".*", "if-domain": ["*" + host]]
+            return ["trigger": trigger, "action": ["type": "ignore-previous-rules"]]
+        }
+        guard let filter = urlFilter(pattern) else { return nil }
+        trigger["url-filter"] = filter
+        return ["trigger": trigger, "action": ["type": exception ? "ignore-previous-rules" : "block"]]
+    }
+
+    /// ABP pattern to WebKit's regular expression subset.
+    static func urlFilter(_ pattern: String) -> String? {
+        var p = Substring(pattern)
+        // Regex rules and rules that would match everything are skipped.
+        if p.hasPrefix("/") && p.hasSuffix("/") && p.count > 1 { return nil }
+        var out = ""
+        if p.hasPrefix("||") { out = "^[a-z][a-z0-9.+-]*://([^/?#]*\\.)?"; p = p.dropFirst(2) }
+        else if p.hasPrefix("|") { out = "^"; p = p.dropFirst() }
+        var end = ""
+        if p.hasSuffix("|") { end = "$"; p = p.dropLast() }
+        while p.hasPrefix("*") { p = p.dropFirst() }
+        while p.hasSuffix("*") { p = p.dropLast() }
+        guard p.count >= 3, p.count < 500, p.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return nil }
+        if out.isEmpty && p.allSatisfy({ $0 == "^" || $0 == "/" || $0 == "." }) { return nil }
+        for c in p {
+            switch c {
+            case "*": out += ".*"
+            case "^": out += "[^a-z0-9_.%-]"
+            case ".", "+", "?", "(", ")", "[", "]", "{", "}", "\\", "$", "|": out += "\\" + String(c)
+            default: out.append(c)
+            }
+        }
+        // ABP's "^" also matches the end of the address, which this can't say. A URL always has a "/"
+        // after the host, so "||host^" still matches every page there; "/ads^" misses only "…/ads" at
+        // the very end. Missing a few is better than blocking pages the list didn't mean.
+        return out + end
+    }
+
+    /// Splits converted rules into lists WebKit accepts, each ending with all exceptions and the
+    /// allow list (sites where nothing is blocked).
+    static func chunks(_ r: Result, allow: [String], maxRules: Int = 40_000) -> [[[String: Any]]] {
+        let allowRules: [[String: Any]] = allow.filter(isPlainDomain).map {
+            ["trigger": ["url-filter": ".*", "if-domain": ["*" + $0]], "action": ["type": "ignore-previous-rules"]]
+        }
+        let tail = r.exceptions + allowRules
+        let size = max(1, maxRules - tail.count)
+        guard !r.rules.isEmpty else { return [] }
+        return stride(from: 0, to: r.rules.count, by: size).map { Array(r.rules[$0..<min($0 + size, r.rules.count)]) + tail }
+    }
+}

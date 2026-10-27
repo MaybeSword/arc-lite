@@ -263,6 +263,21 @@ enum Schema {
                   description: "Most history and archive rows the command bar mixes in while you type. \"history:\" or \"archive:\" in front of the query lists only those.",
                   category: "History"),
 
+        // Privacy
+        OptionDef(key: "content-blocking", kind: .bool, defaults: ["false"],
+                  description: "Block ads and trackers with the content-blocker-list filter lists (WebKit content rules). Lists given as URLs are downloaded only while this is on.",
+                  category: "Privacy"),
+        OptionDef(key: "content-blocker-list", kind: .string,
+                  defaults: ["https://easylist.to/easylist/easylist.txt", "https://easylist.to/easylist/easyprivacy.txt"],
+                  description: "Adblock Plus style filter list: an https URL or a file path (relative to the config folder). Any value replaces the defaults.",
+                  category: "Privacy", repeatable: true),
+        OptionDef(key: "content-blocker-allow", kind: .string, defaults: [],
+                  description: "Site where nothing is blocked (subdomains included), e.g. example.com.",
+                  category: "Privacy", repeatable: true),
+        OptionDef(key: "content-blocker-update-interval", kind: .duration, defaults: ["4d"],
+                  description: "How often downloaded filter lists are fetched again. 0 downloads once and keeps that copy.",
+                  category: "Privacy"),
+
         // Spaces
         OptionDef(key: "space", kind: .custom("Name,color|auto,emoji", validateSpace),
                   defaults: ["Personal,auto,🏠", "Work,auto,💼"],

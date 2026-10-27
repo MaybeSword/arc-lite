@@ -40,6 +40,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private let separateCookies: Bool
     let history = HistoryStore(file: SavedState.directory.appendingPathComponent("history.json"))
     let archive = ArchiveStore(file: SavedState.directory.appendingPathComponent("archive.json"))
+    private let contentBlocker = ContentBlocker(directory: SavedState.directory)
 
     var activeSpace: Space { spaces[activeSpaceIndex] }
     var activeTab: Tab? { activeSpace.activeTab }
@@ -84,6 +85,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         root.onLayout = { [weak self] in self?.layoutViews() }
 
         wallpaper.window = window
+        contentBlocker.notify = { [weak self] msg in self?.showNotice(msg) }
+        contentBlocker.onChange = { [weak self] in self?.applyContentRules() }
         wallpaper.onPalette = { [weak self] _ in self?.applyTheme() }
 
         ConfigManager.shared.notify = { [weak self] msg in self?.showNotice(msg) }
@@ -150,6 +153,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         for s in spaces { for t in s.allTabs { t.webView?.isInspectable = c.bool("developer-extras") } }
         startLifecycleTimer()
         startCSSWatch()
+        contentBlocker.configure(c)
         applyTheme()
     }
 
@@ -345,6 +349,13 @@ final class BrowserController: NSObject, NSWindowDelegate {
             },
             .init(title: "Clear Archive", subtitle: "\(archive.tabs.count) tab(s)", symbol: "trash") { [weak self] in
                 self?.archive.clear(); self?.showNotice("Archive cleared")
+            },
+            .init(title: config.bool("content-blocking") ? "Turn Content Blocking Off" : "Turn Content Blocking On",
+                  subtitle: "Until the config is reloaded", symbol: "shield.lefthalf.filled") { [weak self] in
+                guard let self else { return }
+                let on = !self.config.bool("content-blocking")
+                ConfigManager.shared.overrideForSession("content-blocking", on ? "true" : "false")
+                self.showNotice(on ? "Content blocking on (reload pages to apply)" : "Content blocking off (reload pages to apply)")
             },
             .init(title: "New Folder", subtitle: "In the pinned section", symbol: "folder.badge.plus") { [weak self] in
                 guard let self else { return }
@@ -600,6 +611,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         cfg.websiteDataStore = dataStore(for: space)
         cfg.preferences.isElementFullscreenEnabled = true
         userCSS.install(into: cfg.userContentController)
+        for l in contentBlocker.lists { cfg.userContentController.add(l) }
         MediaTracker.install(on: cfg, handler: self)
         let w = WKWebView(frame: content.bounds, configuration: cfg)
         attach(w, to: tab)
@@ -766,6 +778,18 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func discard(_ t: Tab) {
         unload(t)
         if t === activeTab { activeSpace.activeTabID = nil; showActiveTab() } else { sidebar.rebuild() }
+    }
+
+    // MARK: Content blocking
+
+    /// Puts the current compiled lists on every live web view (new ones get them in load).
+    private func applyContentRules() {
+        var done = Set<ObjectIdentifier>()
+        for s in spaces { for t in s.allTabs {
+            guard let ucc = t.webView?.configuration.userContentController, done.insert(ObjectIdentifier(ucc)).inserted else { continue }
+            ucc.removeAllContentRuleLists()
+            for l in contentBlocker.lists { ucc.add(l) }
+        } }
     }
 
     // MARK: User CSS
