@@ -172,7 +172,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         for c in browser.commands() where lq.isEmpty || c.title.lowercased().contains(lq) {
             out.append(c)
         }
-        items = Array(out.prefix(8))
+        items = Array(out.prefix(style.commandBarMaxResults))
         selected = 0
         renderRows()
         needsLayout = true

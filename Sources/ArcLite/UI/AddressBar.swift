@@ -35,12 +35,12 @@ final class AddressBar: NSView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var built = false
+    private var metricConstraints: [NSLayoutConstraint] = []
+    /// Rebuilt on every apply so address-bar-style, font-size and sidebar-row-height change live.
     private func buildConstraints() {
-        guard !built else { return }
-        built = true
+        NSLayoutConstraint.deactivate(metricConstraints)
         let pad = style.addressStyle == .plain ? 2 : (style.controlHeight * 0.36).rounded()
-        NSLayoutConstraint.activate([
+        metricConstraints = [
             icon.leadingAnchor.constraint(equalTo: surface.content.leadingAnchor, constant: pad),
             icon.centerYAnchor.constraint(equalTo: surface.content.centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: style.iconSize - 2),
@@ -48,7 +48,8 @@ final class AddressBar: NSView, NSTextFieldDelegate {
             field.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: (pad * 0.6).rounded()),
             field.trailingAnchor.constraint(equalTo: surface.content.trailingAnchor, constant: -pad),
             field.centerYAnchor.constraint(equalTo: surface.content.centerYAnchor),
-        ])
+        ]
+        NSLayoutConstraint.activate(metricConstraints)
     }
 
     var isEditing: Bool { field.currentEditor() != nil }

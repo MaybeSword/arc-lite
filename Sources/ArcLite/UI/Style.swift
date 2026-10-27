@@ -23,6 +23,7 @@ struct UIStyle {
     let font: NSFont
     let favicons: Bool
     let commandBarWidth: CGFloat
+    let commandBarMaxResults: Int
     let pageRadius: CGFloat
     let pageInset: CGFloat
 
@@ -44,6 +45,7 @@ struct UIStyle {
         font = (fam.isEmpty ? nil : NSFont(name: fam, size: size)) ?? .systemFont(ofSize: size)
         favicons = c.bool("sidebar-show-favicons")
         commandBarWidth = CGFloat(c.int("command-bar-width"))
+        commandBarMaxResults = c.int("command-bar-max-results")
         pageRadius = c.cgFloat("page-corner-radius")
         pageInset = c.cgFloat("page-inset")
     }

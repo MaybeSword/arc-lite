@@ -61,17 +61,17 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `restore-session` | bool | `true` | Restore Today tabs from the last session. |
 | `search-engine` | [keyword,]url-template with {query} | `https://www.google.com/search?q={query}`<br>`ddg,https://duckduckgo.com/?q={query}`<br>`gh,https://github.com/search?q={query}`<br>`yt,https://www.youtube.com/results?search_query={query}` | Search engines. The first one without a keyword is the default; "ddg rust" uses the ddg keyword. *Repeatable.* |
 | `arc-import-path` | path | `~/Library/Application Support/Arc/StorableSidebar.json` | Arc sidebar file read by the import-arc command (Spaces and pinned tabs). |
-| `log-file` | path | `~/Library/Logs/ArcLite/arclite.log` | Where config problems and other notices are logged. **Restart.** |
+| `log-file` | path | `~/Library/Logs/ArcLite/arclite.log` | Where config problems and other notices are logged. Relative paths are relative to the config folder. |
 | `notice-duration` | duration (e.g. 90s, 15m, 1h) | `6s` | How long the small notice at the bottom of the window stays. |
 
 ### Theme
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `theme` | string | `wallpaper` | wallpaper = colors from the desktop picture, none = system colors, anything else = a file in ~/.config/arclite/themes/. |
+| `theme` | string | `wallpaper` | wallpaper: colors from the desktop picture. none: system colors. Anything else: a file in ~/.config/arclite/themes/. |
 | `wallpaper-theme-mode` | auto \| light \| dark | `auto` | Light or dark UI. auto picks from the wallpaper brightness (or the system setting when theme = none). |
 | `wallpaper-palette-colors` | integer 1...4 | `3` | Number of accent colors taken from the wallpaper (besides the dominant color). |
-| `wallpaper-poll-interval` | duration (e.g. 90s, 15m, 1h) | `5s` | How often to check whether the wallpaper changed. 0 checks only on Space and screen changes. |
+| `wallpaper-poll-interval` | duration (e.g. 90s, 15m, 1h) | `5s` | How often to check whether the wallpaper changed. 0 checks only on Space and screen changes. Minimum 1s. |
 | `accent-color` | color (#rrggbb) | *(unset)* | Accent color. Overrides the wallpaper and theme accent. |
 | `foreground-color` | color (#rrggbb) | *(unset)* | Sidebar text color. Overrides the computed one (contrast is still enforced). |
 | `window-tint-color` | color (#rrggbb) | *(unset)* | Color laid over the glass. Overrides the wallpaper dominant color. |
@@ -83,7 +83,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `window-glass-style` | liquid \| classic | `liquid` | liquid = macOS 26 Liquid Glass for the window and its controls; classic = NSVisualEffectView frosted glass. liquid falls back to classic before macOS 26. |
+| `window-glass-style` | liquid \| classic | `liquid` | liquid: macOS 26 Liquid Glass for the window and its controls. classic: NSVisualEffectView frosted glass. liquid falls back to classic before macOS 26. |
 | `window-glass-material` | sidebar \| hudWindow \| underWindowBackground \| windowBackground \| contentBackground \| headerView \| menu \| popover \| titlebar \| sheet \| fullScreenUI \| toolTip \| selection | `sidebar` | NSVisualEffectView material behind the sidebar and window. |
 | `window-glass-opacity` | number 0...1 | `1.0` | Opacity of the glass. Lower values show more of the desktop. |
 | `window-glass-blur` | integer 0...100 | `0` | Extra background blur radius for the see-through part (used when window-glass-opacity < 1). 0 = off. |
@@ -96,20 +96,22 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `window-titlebar` | unified \| compact | `unified` | unified = tall title bar like Safari and Finder, the window buttons line up with the sidebar buttons; compact = short title bar. |
+| `window-titlebar` | unified \| compact | `unified` | unified: tall title bar like Safari and Finder, the window buttons line up with the sidebar buttons. compact: short title bar. |
 | `animation-duration` | number 0...1 | `0.2` | Length of interface animations in seconds (hover, sidebar, command bar, notices). 0 turns them off. |
 | `command-bar-width` | integer 360...1200 | `680` | Width of the command bar, which opens Spotlight style near the top of the window. |
+| `command-bar-max-results` | integer 1...30 | `8` | Most rows the command bar lists at once. |
 
 ### Sidebar
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `sidebar-tab-style` | card \| list | `card` | card = the selected tab is a raised card, like Safari and Arc; list = a flat rounded highlight, like the Finder sidebar. |
+| `sidebar-tab-style` | card \| list | `card` | card: the selected tab is a raised card, like Safari and Arc. list: a flat rounded highlight, like the Finder sidebar. |
 | `address-bar-style` | capsule \| rounded \| plain | `capsule` | Shape of the address field: capsule (macOS 26), rounded rectangle, or plain text without a background. |
 | `address-bar-full-url` | bool | `false` | Show the full address instead of only the site name, like Safari's Show full website address. |
 | `sidebar-width` | integer 160...600 | `260` | Sidebar width in points. |
 | `sidebar-position` | left \| right | `left` | Which side the sidebar is on. |
 | `sidebar-auto-hide` | bool | `false` | Hide the sidebar; it slides in when the pointer touches that window edge. |
+| `sidebar-auto-hide-trigger-width` | integer 1...100 | `6` | With sidebar-auto-hide, how close (in points) the pointer must come to the window edge to slide the sidebar in. |
 | `sidebar-show-favicons` | bool | `true` | Fetch and show site icons in the sidebar. |
 | `sidebar-row-height` | integer 20...60 | `30` | Height of a tab row. |
 | `font-family` | string | *(unset)* | Font for the browser UI. Empty = system font. |
@@ -123,6 +125,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `tab-discard-timeout` | duration (e.g. 90s, 15m, 1h) | `60m` | Background tabs unused this long are unloaded from memory and reload when selected. 0 = never. |
 | `tab-freeze-exclude` | string | *(unset)* | Domain never frozen or discarded (subdomains included). *Repeatable.* |
 | `tab-archive-timeout` | duration (e.g. 90s, 15m, 1h) | `12h` | Today (unpinned) tabs unused this long are closed, like Arc. 0 = never. |
+| `closed-tab-history` | integer 0...1000 | `100` | How many closed tabs reopen-closed-tab remembers. 0 turns it off. |
 | `tab-lazy-restore` | bool | `true` | Restored tabs load only when first selected. |
 | `tab-lifecycle-interval` | duration (e.g. 90s, 15m, 1h) | `30s` | How often background tabs are checked for freezing, discarding and archiving. Minimum 1s. |
 | `tab-discard-on-memory-pressure` | bool | `true` | When macOS reports memory pressure, unload least recently used background tabs. |
@@ -149,7 +152,10 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `user-css` | path | *(unset)* | CSS file injected into every page. Edits apply live. |
 | `site-css` | domain,path | *(unset)* | CSS file for one site (subdomains included, a leading www. is ignored). *Repeatable.* |
 | `user-css-watch-latency` | duration (e.g. 90s, 15m, 1h) | `0.1s` | How long to wait after a CSS file changes before re-applying it (merges bursts of saves). |
-| `user-css-poll-interval` | duration (e.g. 90s, 15m, 1h) | `2s` | Fallback check for CSS files whose folder doesn't exist yet and so can't be watched. 0 disables. |
+| `user-css-poll-interval` | duration (e.g. 90s, 15m, 1h) | `2s` | Fallback check for CSS files whose folder doesn't exist yet and so can't be watched. 0 disables. Minimum 0.5s. |
+| `zoom-step` | number 0.01...1 | `0.1` | How much zoom-in and zoom-out change the page zoom (0.1 = 10%). |
+| `zoom-min` | number 0.1...1 | `0.3` | Smallest page zoom zoom-out goes to. |
+| `zoom-max` | number 1...10 | `3` | Largest page zoom zoom-in goes to. |
 | `user-agent` | string | *(unset)* | Custom user agent. Empty = Safari's. Applies to new tabs. |
 | `developer-extras` | bool | `true` | Allow Inspect Element (right-click a page). |
 | `downloads-folder` | path | `~/Downloads` | Where downloads are saved. |

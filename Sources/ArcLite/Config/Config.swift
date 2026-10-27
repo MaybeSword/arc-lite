@@ -14,7 +14,8 @@ enum ConfigValue {
     static func duration(_ v: String) -> TimeInterval? {
         let s = v.lowercased().replacingOccurrences(of: " ", with: "")
         if s == "0" { return 0 }
-        if let plain = Double(s) { return plain }
+        // Negative, NaN and infinite times make no sense and would break timers.
+        if let plain = Double(s) { return plain.isFinite && plain >= 0 ? plain : nil }
         var total: TimeInterval = 0, num = "", any = false
         for ch in s {
             if ch.isNumber || ch == "." { num.append(ch); continue }
@@ -28,7 +29,7 @@ enum ConfigValue {
             }
             num = ""; any = true
         }
-        return any && num.isEmpty ? total : nil
+        return any && num.isEmpty && total.isFinite ? total : nil
     }
 
     static func rgba(_ v: String) -> (CGFloat, CGFloat, CGFloat, CGFloat)? {
@@ -84,7 +85,12 @@ enum ConfigParser {
                 diags.append(Diagnostic(file: from?.0, line: from?.1 ?? 0, message: "config-file \(path) includes itself; skipped"))
                 return
             }
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+            if size > maxFileSize {
+                diags.append(Diagnostic(file: url, line: 0, message: "file is larger than \(maxFileSize / 1_048_576) MB; ignored"))
+                return
+            }
+            guard let data = try? Data(contentsOf: url) else {
                 if !optional && from != nil {
                     diags.append(Diagnostic(file: from?.0, line: from?.1 ?? 0, message: "config-file \(path) could not be read"))
                 }
@@ -92,7 +98,11 @@ enum ConfigParser {
             }
             visiting.insert(path)
             defer { visiting.remove(path) }
-            for (i, rawLine) in text.components(separatedBy: .newlines).enumerated() {
+            for (i, lineText) in lines(of: data).enumerated() {
+                guard let rawLine = lineText else {
+                    diags.append(Diagnostic(file: url, line: i + 1, message: "line is not valid UTF-8; skipped"))
+                    continue
+                }
                 let line = rawLine.trimmingCharacters(in: .whitespaces)
                 if line.isEmpty || line.hasPrefix("#") { continue }
                 guard let eq = line.firstIndex(of: "=") else {
@@ -103,7 +113,9 @@ enum ConfigParser {
                 var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
                 if value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") { value = String(value.dropFirst().dropLast()) }
                 guard let def = Schema.byKey[key] else {
-                    diags.append(Diagnostic(file: url, line: i + 1, message: "unknown key \"\(key.prefix(64))\"" + suggestion(for: key)))
+                    // Suggestions cost an edit distance per option; only work them out for problems that get shown.
+                    let hint = diags.count < maxDiagnostics ? suggestion(for: key) : ""
+                    diags.append(Diagnostic(file: url, line: i + 1, message: key.isEmpty ? "missing key before =" : "unknown key \"\(key.prefix(64))\"" + hint))
                     continue
                 }
                 if def.key == "config-file" {
@@ -118,6 +130,52 @@ enum ConfigParser {
         }
         load(file, optional: true, from: nil)
         return (entries, diags, files)
+    }
+
+    /// Config files are small; anything bigger is a mistake (or not a config) and would stall the reload.
+    static let maxFileSize = 4 * 1_048_576
+    /// More problems than this are counted, not listed, so a junk file can't flood the log.
+    static let maxDiagnostics = 100
+
+    /// Parser and value problems in file order (include order, then line), at most `maxDiagnostics`
+    /// plus one line counting the rest. Everything that shows or logs problems goes through this.
+    static func report(_ diags: [Diagnostic], files: [URL]) -> [Diagnostic] {
+        var rank: [String: Int] = [:]
+        for (i, f) in files.enumerated() where rank[f.standardizedFileURL.path] == nil { rank[f.standardizedFileURL.path] = i }
+        let sorted = diags.enumerated().sorted { a, b in
+            let ra = a.element.file.flatMap { rank[$0.standardizedFileURL.path] } ?? Int.max
+            let rb = b.element.file.flatMap { rank[$0.standardizedFileURL.path] } ?? Int.max
+            if ra != rb { return ra < rb }
+            if a.element.line != b.element.line { return a.element.line < b.element.line }
+            return a.offset < b.offset
+        }.map(\.element)
+        guard sorted.count > maxDiagnostics else { return sorted }
+        return Array(sorted.prefix(maxDiagnostics))
+            + [Diagnostic(file: files.first, line: 0, message: "\(sorted.count - maxDiagnostics) more problem(s) not shown")]
+    }
+
+    /// Splits raw bytes into lines. Accepts LF, CRLF and lone CR endings and a leading UTF-8 BOM
+    /// (files edited on Windows). A line that is not valid UTF-8 is nil, so it can be reported by number.
+    static func lines(of data: Data) -> [String?] {
+        var bytes = [UInt8](data)
+        if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { bytes.removeFirst(3) }
+        var out: [String?] = []
+        var start = 0, i = 0
+        func emit(_ end: Int) {
+            let slice = bytes[start..<end]
+            out.append(String(bytes: slice, encoding: .utf8))
+        }
+        while i < bytes.count {
+            let b = bytes[i]
+            if b == 0x0A || b == 0x0D {
+                emit(i)
+                if b == 0x0D, i + 1 < bytes.count, bytes[i + 1] == 0x0A { i += 1 }
+                start = i + 1
+            }
+            i += 1
+        }
+        if start < bytes.count { emit(bytes.count) }
+        return out
     }
 
     private static func suggestion(for key: String) -> String {
@@ -155,6 +213,8 @@ struct Config: Equatable {
         var cfg = Config.defaults
         var diags: [Diagnostic] = []
         var touchedRepeatable = Set<String>()
+        // Keys set by an earlier valid line of this load: a later bad line keeps that value, not `previous`.
+        var setHere = Set<String>()
         for e in entries {
             guard let def = Schema.byKey[e.key] else { continue }
             if def.repeatable {
@@ -171,14 +231,16 @@ struct Config: Equatable {
                 if def.appendsToDefaults, cfg.values[e.key]?.contains(e.value) == true { continue }
                 cfg.values[e.key, default: []].append(e.value)
             } else {
-                if e.value.isEmpty { cfg.values[e.key] = def.defaults; continue }
+                if e.value.isEmpty { cfg.values[e.key] = def.defaults; setHere.insert(e.key); continue }
                 if let err = def.kind.validate(e.value) {
-                    let kept = previous.values[e.key]?.first ?? "(default)"
+                    let good = setHere.contains(e.key) ? cfg.values[e.key] : previous.values[e.key]
+                    let kept = good?.first ?? "(default)"
                     diags.append(Diagnostic(file: e.file, line: e.line, message: "\(e.key): \(err); keeping \(kept)"))
-                    cfg.values[e.key] = previous.values[e.key] ?? def.defaults
+                    cfg.values[e.key] = good ?? def.defaults
                     continue
                 }
                 cfg.values[e.key] = [e.value]
+                setHere.insert(e.key)
             }
         }
         return (cfg, diags)

@@ -45,7 +45,7 @@ final class ConfigManager {
     func reload(manual: Bool = false) -> [Diagnostic] {
         let parsed = ConfigParser.parse(file: Self.configFile)
         let (newConfig, buildDiags) = Config.build(entries: parsed.entries, previous: config)
-        let diags = parsed.diagnostics + buildDiags
+        let diags = ConfigParser.report(parsed.diagnostics + buildDiags, files: parsed.files)
         let old = config
         config = newConfig
         if launchConfig == nil { launchConfig = newConfig }
@@ -134,12 +134,13 @@ final class ConfigManager {
 }
 
 enum Log {
+    /// Read on every write, so a log-file change applies at once (no restart).
     static var url: URL {
         let set = ConfigManager.shared.config.string("log-file")
         let isDefault = set.isEmpty || set == Schema.byKey["log-file"]?.defaults.first
         // A --config run logs next to its config unless it names a log file itself.
         if isDefault, ConfigManager.overridePath != nil { return ConfigManager.configDirectory.appendingPathComponent("arclite.log") }
-        return ConfigValue.expandPath(set.isEmpty ? "~/Library/Logs/ArcLite/arclite.log" : set)
+        return ConfigManager.shared.config.path("log-file") ?? ConfigValue.expandPath(Schema.byKey["log-file"]?.defaults.first ?? "~/Library/Logs/ArcLite/arclite.log")
     }
 
     /// Above this size the log is moved to `<name>.1` (one old file kept), so it never grows without bound.

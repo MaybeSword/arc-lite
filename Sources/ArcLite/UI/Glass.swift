@@ -103,8 +103,9 @@ final class GlassSurface: NSView {
     func configure(style: UIStyle, radius: CGFloat, material: NSVisualEffectView.Material, tint: NSColor? = nil, fill: NSColor? = nil, interactive: Bool = false) {
         let want: Kind = fill != nil ? .flat : style.liquid ? .liquid : .effect
         if want != kind || backing == nil {
-            // NSGlassEffectView pins its contentView with constraints; release it and go back to
-            // autoresizing, or the content keeps a zero frame after a live switch to classic.
+            // NSGlassEffectView owns its contentView with constraints. Detach it fully, or after a live
+            // switch to classic glass (or address-bar-style = plain) the content keeps a stale frame
+            // and the buttons or address text disappear.
             if #available(macOS 26, *), let g = backing as? NSGlassEffectView { g.contentView = nil }
             backing?.removeFromSuperview()
             content.removeFromSuperview()
