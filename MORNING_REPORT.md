@@ -33,3 +33,5 @@ Last update: see the bottom of this file.
 - 23:58 Importer merged. Real Arc file (read from a /tmp copy, then deleted): 4 Spaces, 37 pinned tabs, 4 folders, depth 1. An independent Python count matches. Fixtures use only example.com URLs.
 - 00:00 User CSS merged, checkpoint-7. Runs in an isolated WebKit content world. Live edits confirmed on screen (docs/screens/css-*.png).
 - 00:01 Pinned folders added to the model, saved state and import. Sidebar folder display comes after the UI merge.
+- 00:05 Palette merged (checkpoint-4). New `ArcLitePalette` module. 8 synthetic wallpapers, all text at 10:1 or better. Fixed: text could miss 4.5:1 on mid-grey backgrounds. Fixed: greys counted as red when picking accents.
+- 00:07 Tab lifecycle merged (checkpoint-6). 20 light tabs: 803 MB footprint loaded, 113 MB after discarding 19 (docs/memory.md). Tabs playing audio or using camera or mic are never frozen or discarded. Discarded tabs keep back history and scroll position.
