@@ -36,6 +36,13 @@ final class Tab {
     var webView: WKWebView?
     var lastActive: Date
     var frozen = false
+    /// When the current web view was created (lifecycle counts it as use).
+    var loadedAt: Date?
+    /// Frame ids currently playing audible media (see MediaTracker).
+    var playingFrames: Set<String> = []
+    /// WKWebView.interactionState saved at discard (back/forward list, scroll position) and the URL it
+    /// belongs to. Used only if the tab still points at that URL when it reloads.
+    var savedInteraction: (state: Any, url: URL?)?
     var favicon: NSImage?
     var observations: [NSKeyValueObservation] = []
 

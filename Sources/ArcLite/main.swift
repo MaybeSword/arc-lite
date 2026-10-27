@@ -6,6 +6,11 @@ if let i = args.firstIndex(of: "--config"), i + 1 < args.count {
     ConfigManager.overridePath = ConfigValue.expandPath(args[i + 1])
     args.removeSubrange(i...(i + 1))
 }
+// Hidden debug flag (used by scripts/measure-memory.sh): open each line of a file as a background tab.
+if let i = args.firstIndex(of: "--open-urls-file"), i + 1 < args.count {
+    CLI.openURLsFile = ConfigValue.expandPath(args[i + 1])
+    args.removeSubrange(i...(i + 1))
+}
 if let code = CLI.run(args) { exit(code) }
 
 let app = NSApplication.shared

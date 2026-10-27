@@ -1,0 +1,109 @@
+import Foundation
+
+/// Pure decision logic for freezing, discarding and archiving tabs.
+/// BrowserController gathers a snapshot of every tab, asks this type what to do, and applies it.
+enum TabLifecycle {
+    /// What the controller knows about one tab at decision time.
+    struct TabInfo: Equatable {
+        var id: UUID
+        var lastActive: Date
+        /// When the web view was created. A tab loaded in the background counts as used at that moment,
+        /// so a tab is never discarded right after it was loaded.
+        var loadedAt: Date?
+        var pinned: Bool
+        /// Has a live web view.
+        var loaded: Bool
+        var frozen: Bool
+        var host: String?
+        /// The selected tab of the visible Space.
+        var isActive: Bool
+        /// The selected tab of any Space (never archived, so switching back finds it).
+        var isSpaceSelection: Bool = false
+        /// Media is playing (nil = unknown, treated as not playing).
+        var playingMedia: Bool? = nil
+        /// Camera, microphone or screen capture is on.
+        var capturing: Bool = false
+
+        init(id: UUID = UUID(), lastActive: Date, loadedAt: Date? = nil, pinned: Bool = false, loaded: Bool = true,
+             frozen: Bool = false, host: String? = nil, isActive: Bool = false, isSpaceSelection: Bool = false,
+             playingMedia: Bool? = nil, capturing: Bool = false) {
+            self.id = id; self.lastActive = lastActive; self.loadedAt = loadedAt; self.pinned = pinned
+            self.loaded = loaded; self.frozen = frozen; self.host = host; self.isActive = isActive
+            self.isSpaceSelection = isSpaceSelection; self.playingMedia = playingMedia; self.capturing = capturing
+        }
+
+        var lastUsed: Date { max(lastActive, loadedAt ?? .distantPast) }
+        /// Busy tabs are never frozen, discarded or archived.
+        var busy: Bool { playingMedia == true || capturing }
+    }
+
+    /// Config values. Durations are seconds; 0 disables that stage.
+    struct Policy: Equatable {
+        var freezeAfter: TimeInterval
+        var discardAfter: TimeInterval
+        var archiveAfter: TimeInterval
+        var exclude: [String] = []
+        /// Background tabs kept loaded when memory pressure is a warning (most recently used first).
+        var pressureKeep: Int = 0
+
+        init(freezeAfter: TimeInterval = 0, discardAfter: TimeInterval = 0, archiveAfter: TimeInterval = 0,
+             exclude: [String] = [], pressureKeep: Int = 0) {
+            self.freezeAfter = freezeAfter; self.discardAfter = discardAfter; self.archiveAfter = archiveAfter
+            self.exclude = exclude; self.pressureKeep = pressureKeep
+        }
+
+        init(config c: Config) {
+            self.init(freezeAfter: c.duration("tab-freeze-timeout"), discardAfter: c.duration("tab-discard-timeout"),
+                      archiveAfter: c.duration("tab-archive-timeout"), exclude: c.all("tab-freeze-exclude"),
+                      pressureKeep: c.int("tab-memory-pressure-keep"))
+        }
+    }
+
+    enum Action: Equatable { case none, freeze, discard, archive }
+
+    enum Pressure: Equatable { case warning, critical }
+
+    /// `host` equals one of `domains` or is a subdomain of one. Case-insensitive; a leading "." or
+    /// "*." in the pattern and a trailing "." on either side are ignored.
+    static func isExcluded(host: String?, domains: [String]) -> Bool {
+        guard var h = host?.lowercased(), !h.isEmpty else { return false }
+        if h.hasSuffix(".") { h.removeLast() }
+        return domains.contains { raw in
+            var d = raw.lowercased().trimmingCharacters(in: .whitespaces)
+            if d.hasPrefix("*.") { d.removeFirst(2) }
+            while d.hasPrefix(".") { d.removeFirst() }
+            if d.hasSuffix(".") { d.removeLast() }
+            guard !d.isEmpty else { return false }
+            return h == d || h.hasSuffix("." + d)
+        }
+    }
+
+    /// The action for one tab.
+    static func action(for t: TabInfo, now: Date, policy p: Policy) -> Action {
+        if t.isActive || t.busy { return .none }
+        let idle = now.timeIntervalSince(t.lastUsed)
+        if p.archiveAfter > 0, !t.pinned, !t.isSpaceSelection, idle > p.archiveAfter { return .archive }
+        guard t.loaded, !isExcluded(host: t.host, domains: p.exclude) else { return .none }
+        if p.discardAfter > 0, idle > p.discardAfter { return .discard }
+        if p.freezeAfter > 0, idle > p.freezeAfter, !t.frozen { return .freeze }
+        return .none
+    }
+
+    /// Actions for every tab that needs one, in input order.
+    static func decide(_ tabs: [TabInfo], now: Date, policy: Policy) -> [(UUID, Action)] {
+        tabs.compactMap { t in
+            let a = action(for: t, now: now, policy: policy)
+            return a == .none ? nil : (t.id, a)
+        }
+    }
+
+    /// Tabs to discard on a memory pressure event, least recently used first.
+    /// Warning keeps the `pressureKeep` most recently used background tabs; critical keeps none.
+    static func pressureVictims(_ tabs: [TabInfo], level: Pressure, policy p: Policy) -> [UUID] {
+        let candidates = tabs
+            .filter { $0.loaded && !$0.isActive && !$0.busy && !isExcluded(host: $0.host, domains: p.exclude) }
+            .sorted { $0.lastUsed < $1.lastUsed }
+        let keep = level == .critical ? 0 : max(0, p.pressureKeep)
+        return candidates.dropLast(min(keep, candidates.count)).map(\.id)
+    }
+}

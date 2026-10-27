@@ -24,6 +24,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     let wallpaper = WallpaperWatcher()
     private var state = SavedState.load()
     private var lifecycleTimer: Timer?
+    private var memoryPressure: DispatchSourceMemoryPressure?
     private var cssTimer: Timer?
     private var cssStamp = ""
     private var closedTabs: [(URL, Int)] = []
@@ -447,9 +448,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
         cfg.websiteDataStore = dataStore(for: space)
         cfg.preferences.isElementFullscreenEnabled = true
         cfg.userContentController.addUserScript(cssUserScript())
+        MediaTracker.install(on: cfg, handler: self)
         let w = WKWebView(frame: content.bounds, configuration: cfg)
         attach(w, to: tab)
-        if let u = tab.url { w.load(URLRequest(url: u)) }
+        if !restoreInteraction(tab, into: w), let u = tab.url { w.load(URLRequest(url: u)) }
     }
 
     private func attach(_ w: WKWebView, to tab: Tab) {
@@ -463,6 +465,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         setTransparent(w, config.bool("webview-transparent"))
         tab.webView = w
         tab.frozen = false
+        tab.loadedAt = Date()
+        tab.playingFrames = []
         tab.observations = [
             w.observe(\.title, options: [.new]) { [weak self, weak tab] w, _ in
                 guard let tab, let t = w.title, !t.isEmpty else { return }
@@ -500,40 +504,68 @@ final class BrowserController: NSObject, NSWindowDelegate {
         tab.webView?.removeFromSuperview()
         tab.webView = nil
         tab.frozen = false
+        tab.loadedAt = nil
+        tab.playingFrames = []
     }
 
     // MARK: Freezing and discarding (RAM)
+    // Decisions live in TabLifecycle (pure, unit tested); this section gathers state and applies them.
 
     private func startLifecycleTimer() {
         lifecycleTimer?.invalidate()
-        lifecycleTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.lifecycleTick() }
+        let every = max(1, config.duration("tab-lifecycle-interval"))
+        lifecycleTimer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in self?.lifecycleTick() }
+        lifecycleTimer?.tolerance = every / 5
+        if memoryPressure == nil {
+            let src = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+            src.setEventHandler { [weak self, weak src] in
+                guard let self, let ev = src?.data, self.config.bool("tab-discard-on-memory-pressure") else { return }
+                self.relieveMemoryPressure(ev.contains(.critical) ? .critical : .warning)
+            }
+            src.resume()
+            memoryPressure = src
+        }
     }
 
-    private func excluded(_ tab: Tab) -> Bool {
-        guard let host = tab.url?.host?.lowercased() else { return false }
-        return config.all("tab-freeze-exclude").contains { d in
-            let d = d.lowercased(); return host == d || host.hasSuffix("." + d)
+    /// Every tab in every Space with what the lifecycle needs to know about it.
+    private func lifecycleSnapshot() -> [(TabLifecycle.TabInfo, Tab, Space)] {
+        spaces.enumerated().flatMap { si, s in
+            s.allTabs.map { t in
+                let w = t.webView
+                let capturing = w.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false
+                let info = TabLifecycle.TabInfo(
+                    id: t.id, lastActive: t.lastActive, loadedAt: t.loadedAt, pinned: t.pinned, loaded: w != nil,
+                    frozen: t.frozen, host: t.url?.host, isActive: si == activeSpaceIndex && t.id == s.activeTabID,
+                    isSpaceSelection: t.id == s.activeTabID, playingMedia: w == nil ? false : !t.playingFrames.isEmpty,
+                    capturing: capturing)
+                return (info, t, s)
+            }
         }
     }
 
     private func lifecycleTick() {
-        let now = Date()
-        let freeze = config.duration("tab-freeze-timeout")
-        let discardAfter = config.duration("tab-discard-timeout")
-        let archive = config.duration("tab-archive-timeout")
+        let snap = lifecycleSnapshot()
+        let byID = Dictionary(snap.map { ($0.0.id, ($0.1, $0.2)) }, uniquingKeysWith: { a, _ in a })
         var changed = false
-        for (si, s) in spaces.enumerated() {
-            for t in s.allTabs where !(si == activeSpaceIndex && t.id == s.activeTabID) {
-                let idle = now.timeIntervalSince(t.lastActive)
-                if archive > 0 && !t.pinned && idle > archive && t.id != s.activeTabID {
-                    s.today.removeAll { $0 === t }; destroy(t); changed = true; continue
-                }
-                guard t.webView != nil, !excluded(t) else { continue }
-                if discardAfter > 0 && idle > discardAfter { discard(t); changed = true }
-                else if freeze > 0 && idle > freeze && !t.frozen { freezeTab(t) }
+        for (id, action) in TabLifecycle.decide(snap.map(\.0), now: Date(), policy: .init(config: config)) {
+            guard let (t, s) = byID[id] else { continue }
+            switch action {
+            case .archive: s.today.removeAll { $0 === t }; destroy(t); changed = true
+            case .discard: unload(t); changed = true
+            case .freeze: freezeTab(t)
+            case .none: break
             }
         }
         if changed { sidebar.rebuild(); scheduleSave() }
+    }
+
+    private func relieveMemoryPressure(_ level: TabLifecycle.Pressure) {
+        let snap = lifecycleSnapshot()
+        let victims = Set(TabLifecycle.pressureVictims(snap.map(\.0), level: level, policy: .init(config: config)))
+        guard !victims.isEmpty else { return }
+        for (info, t, _) in snap where victims.contains(info.id) { unload(t) }
+        Log.write("memory pressure (\(level)): discarded \(victims.count) tab(s)")
+        sidebar.rebuild()
     }
 
     private func freezeTab(_ t: Tab) {
@@ -551,8 +583,24 @@ final class BrowserController: NSObject, NSWindowDelegate {
         t.frozen = false
     }
 
-    func discard(_ t: Tab) {
+    /// Drops the web view (and its WebContent process share) but keeps history and scroll position.
+    private func unload(_ t: Tab) {
+        if config.bool("tab-discard-keep-history"), let st = t.webView?.interactionState {
+            t.savedInteraction = (st, t.url)
+        }
         destroy(t)
+    }
+
+    /// Restores history saved at discard. Returns false if there is none for the tab's current URL.
+    private func restoreInteraction(_ t: Tab, into w: WKWebView) -> Bool {
+        defer { t.savedInteraction = nil }
+        guard config.bool("tab-discard-keep-history"), let saved = t.savedInteraction, saved.url == t.url else { return false }
+        w.interactionState = saved.state
+        return true
+    }
+
+    func discard(_ t: Tab) {
+        unload(t)
         if t === activeTab { activeSpace.activeTabID = nil; showActiveTab() } else { sidebar.rebuild() }
     }
 
@@ -707,6 +755,15 @@ final class BrowserController: NSObject, NSWindowDelegate {
 }
 
 // MARK: - WebKit delegates
+
+extension BrowserController: WKScriptMessageHandler {
+    /// Media playing reports from MediaTracker's user script.
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard m.name == MediaTracker.handlerName, let w = m.webView, let (frame, playing) = MediaTracker.parse(m.body),
+              let (t, _) = tab(for: w) else { return }
+        if playing { t.playingFrames.insert(frame) } else { t.playingFrames.remove(frame) }
+    }
+}
 
 extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
