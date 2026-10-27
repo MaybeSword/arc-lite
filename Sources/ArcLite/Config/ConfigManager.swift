@@ -139,13 +139,22 @@ enum Log {
             ? "~/Library/Logs/ArcLite/arclite.log" : ConfigManager.shared.config.string("log-file"))
     }
 
+    /// Above this size the log is moved to `<name>.1` (one old file kept), so it never grows without bound.
+    static let maxBytes: UInt64 = 2 << 20
+    private static let formatter = ISO8601DateFormatter()
+
     static func write(_ message: String) {
-        let line = "\(ISO8601DateFormatter().string(from: Date())) \(message)\n"
+        let line = "\(formatter.string(from: Date())) \(message)\n"
         let u = url
         let fm = FileManager.default
         try? fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let size = (try? fm.attributesOfItem(atPath: u.path)[.size] as? NSNumber)?.uint64Value, size > maxBytes {
+            let old = u.appendingPathExtension("1")
+            try? fm.removeItem(at: old)
+            try? fm.moveItem(at: u, to: old)
+        }
         if let h = try? FileHandle(forWritingTo: u) {
-            h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close()
+            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
         } else {
             try? line.write(to: u, atomically: true, encoding: .utf8)
         }

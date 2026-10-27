@@ -132,16 +132,24 @@ final class BrowserController: NSObject, NSWindowDelegate {
     }
 
     private func syncSpaces() {
-        var specs = config.all("space").map(SpaceSpec.parse)
+        var specs: [SpaceSpec] = []
+        // Names are the identity of a Space (state, data store), so a repeated name is ignored.
+        for spec in config.all("space").map(SpaceSpec.parse) where !specs.contains(where: { $0.name == spec.name }) { specs.append(spec) }
         for extra in state.extraSpaces where !specs.contains(where: { $0.name == extra.name }) { specs.append(extra) }
         if specs.isEmpty { specs = [SpaceSpec(name: "Personal", colorHex: nil, emoji: "🏠")] }
-        let activeName = spaces.isEmpty ? state.activeSpace : activeSpace.spec.name
+        let initial = spaces.isEmpty
+        // Record the current tabs first, so a Space removed from the config (or renamed while typing)
+        // gets its tabs back when it reappears instead of being saved over as empty.
+        if !initial { saveNow() }
+        let activeName = initial ? state.activeSpace : activeSpace.spec.name
         let old = Dictionary(spaces.map { ($0.spec.name, $0) }, uniquingKeysWith: { a, _ in a })
         spaces = specs.map { spec in
             if let s = old[spec.name] { s.spec = spec; return s }
-            return Space(spec: spec)
+            let s = Space(spec: spec)
+            if !initial { restoreTabs(into: s) }
+            return s
         }
-        // Tabs of a Space removed from the config stay alive in memory until quit, but are not shown.
+        // Tabs of a Space removed from the config are released; their saved state stays in state.json.
         activeSpaceIndex = spaces.firstIndex { $0.spec.name == activeName } ?? 0
         if sidebar != nil { showActiveTab() }
     }
@@ -403,7 +411,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
             tab.url = tab.pinnedURL ?? tab.url
             if sp.activeTabID == tab.id { sp.activeTabID = sp.today.last?.id }
         } else {
-            if let u = tab.url { closedTabs.append((u, spaces.firstIndex { $0 === sp } ?? 0)) }
+            if let u = tab.url {
+                closedTabs.append((u, spaces.firstIndex { $0 === sp } ?? 0))
+                if closedTabs.count > 50 { closedTabs.removeFirst(closedTabs.count - 50) }
+            }
             let order = sp.pinned + sp.today.reversed()
             let idx = order.firstIndex { $0 === tab } ?? 0
             sp.today.removeAll { $0 === tab }
@@ -625,15 +636,34 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     // MARK: Favicons
 
+    /// Favicons are fetched outside WebKit, so this session must not carry state between Spaces:
+    /// no cookies sent or stored, no credentials, no shared cache.
+    private static let faviconSession: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = nil
+        c.httpShouldSetCookies = false
+        c.httpCookieAcceptPolicy = .never
+        c.urlCredentialStorage = nil
+        c.urlCache = nil
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        c.timeoutIntervalForRequest = 15
+        return URLSession(configuration: c)
+    }()
+
     private func fetchFavicon(for tab: Tab) {
-        guard config.bool("sidebar-show-favicons"), let w = tab.webView, let host = tab.url?.host else { return }
-        if let img = faviconCache[host] { tab.favicon = img; return }
+        guard config.bool("sidebar-show-favicons"), let w = tab.webView, let host = tab.url?.host,
+              let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
+        // Per Space when Spaces have separate cookies, so one Space's history never shows in another.
+        let key = separateCookies ? "\(sp.spec.name)|\(host)" : host
+        if let img = faviconCache[key] { tab.favicon = img; return }
         w.evaluateJavaScript("(function(){var l=document.querySelector('link[rel~=\"icon\"]');return l?l.href:location.origin+'/favicon.ico'})()") { [weak self, weak tab] r, _ in
-            guard let s = r as? String, let u = URL(string: s) else { return }
-            URLSession.shared.dataTask(with: u) { d, _, _ in
-                guard let d, let img = NSImage(data: d), img.isValid else { return }
+            // The page picks this URL: only fetch over the network (never file: or other local schemes).
+            guard let s = r as? String, let u = URL(string: s), let scheme = u.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http" else { return }
+            Self.faviconSession.dataTask(with: u) { d, _, _ in
+                guard let d, d.count <= 1 << 20, let img = NSImage(data: d), img.isValid else { return }
                 DispatchQueue.main.async {
-                    self?.faviconCache[host] = img
+                    self?.faviconCache[key] = img
                     tab?.favicon = img
                     self?.sidebar.rebuild()
                 }
@@ -644,22 +674,24 @@ final class BrowserController: NSObject, NSWindowDelegate {
     // MARK: Session
 
     private func restoreSession() {
-        let restore = config.bool("restore-session")
-        for s in spaces {
-            guard let saved = state.spaces[s.spec.name] else { continue }
-            func make(_ st: SavedState.SavedTab, pinned: Bool) -> Tab? {
-                guard let u = URL(string: st.url) else { return nil }
-                let t = Tab(url: u, title: st.title, pinned: pinned, lastActive: st.lastActive ?? Date())
-                if pinned { t.pinnedURL = st.pinnedURL.flatMap(URL.init(string:)) ?? u; t.folder = st.folder }
-                return t
-            }
-            s.pinned = saved.pinned.compactMap { make($0, pinned: true) }
-            if restore { s.today = saved.today.compactMap { make($0, pinned: false) } }
-            if let i = saved.activeIndex, s.allTabs.indices.contains(i) { s.activeTabID = s.allTabs[i].id }
-        }
+        for s in spaces { restoreTabs(into: s) }
         if !config.bool("tab-lazy-restore") {
             for s in spaces { for t in s.allTabs { load(t, in: s) } }
         }
+    }
+
+    /// Fills a Space with its saved pinned (and, with restore-session, Today) tabs.
+    private func restoreTabs(into s: Space) {
+        guard let saved = state.spaces[s.spec.name] else { return }
+        func make(_ st: SavedState.SavedTab, pinned: Bool) -> Tab? {
+            guard let u = URL(string: st.url) else { return nil }
+            let t = Tab(url: u, title: st.title, pinned: pinned, lastActive: st.lastActive ?? Date())
+            if pinned { t.pinnedURL = st.pinnedURL.flatMap(URL.init(string:)) ?? u; t.folder = st.folder }
+            return t
+        }
+        s.pinned = saved.pinned.compactMap { make($0, pinned: true) }
+        if config.bool("restore-session") { s.today = saved.today.compactMap { make($0, pinned: false) } }
+        if let i = saved.activeIndex, s.allTabs.indices.contains(i) { s.activeTabID = s.allTabs[i].id }
     }
 
     func scheduleSave() {
@@ -759,7 +791,9 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if let (t, _) = tab(for: webView), t === activeTab { webView.reload() }
+        guard let (t, _) = tab(for: webView) else { return }
+        // A background tab would otherwise show a blank page when selected: drop it so it reloads then.
+        if t === activeTab { webView.reload() } else { destroy(t); sidebar.rebuild() }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -771,11 +805,23 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             openTab(url: u, in: tab(for: webView)?.1, select: false)
             decisionHandler(.cancel); return
         }
-        if let u = navigationAction.request.url, let s = u.scheme, !["http", "https", "file", "about", "data", "blob"].contains(s) {
-            NSWorkspace.shared.open(u)
-            decisionHandler(.cancel); return
+        if let u = navigationAction.request.url, let s = u.scheme?.lowercased(), !["http", "https", "file", "about", "data", "blob"].contains(s) {
+            decisionHandler(.cancel)
+            // A clicked link opens its app directly; anything else (redirects, scripts, iframes) asks first,
+            // so a page cannot launch apps on its own.
+            if navigationAction.navigationType == .linkActivated { NSWorkspace.shared.open(u) } else { confirmOpenExternal(u) }
+            return
         }
         decisionHandler(.allow)
+    }
+
+    private func confirmOpenExternal(_ u: URL) {
+        guard window.attachedSheet == nil, let app = NSWorkspace.shared.urlForApplication(toOpen: u) else { return }
+        let a = NSAlert()
+        a.messageText = "Open \(FileManager.default.displayName(atPath: app.path))?"
+        a.informativeText = "This page wants to open a \(u.scheme ?? "") link in another app."
+        a.addButton(withTitle: "Open"); a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { NSWorkspace.shared.open(u) } }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
@@ -789,7 +835,13 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping (URL?) -> Void) {
         let dir = config.path("downloads-folder") ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        var dest = dir.appendingPathComponent(suggestedFilename)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // The server picks the name: keep it a plain file name inside `dir` (no "/", "..", or hidden dotfile).
+        var name = suggestedFilename.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while name.hasPrefix(".") { name.removeFirst() }
+        if name.isEmpty { name = "download" }
+        var dest = dir.appendingPathComponent(name)
         var n = 1
         let base = dest.deletingPathExtension().lastPathComponent, ext = dest.pathExtension
         while FileManager.default.fileExists(atPath: dest.path) {

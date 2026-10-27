@@ -454,11 +454,11 @@ final class FolderRow: NSView {
         layer?.cornerCurve = .continuous
         heightAnchor.constraint(equalToConstant: style.rowHeight).isActive = true
         let symbolConfig = NSImage.SymbolConfiguration(pointSize: style.font.pointSize, weight: .medium)
-        let chevron = NSImageView(image: NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)!
-            .withSymbolConfiguration(.init(pointSize: max(style.font.pointSize - 4, 8), weight: .bold))!)
+        let chevron = NSImageView(image: NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: max(style.font.pointSize - 4, 8), weight: .bold)) ?? NSImage())
         chevron.contentTintColor = theme.secondaryForeground
-        let icon = NSImageView(image: NSImage(systemSymbolName: open ? "folder" : "folder.fill", accessibilityDescription: nil)!
-            .withSymbolConfiguration(symbolConfig)!)
+        let icon = NSImageView(image: NSImage(systemSymbolName: open ? "folder" : "folder.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(symbolConfig) ?? NSImage())
         icon.contentTintColor = theme.secondaryForeground
         let l = NSTextField(labelWithString: title)
         l.font = style.font
@@ -506,8 +506,8 @@ final class ActionRow: NSView {
         layer?.cornerRadius = style.rowRadius
         layer?.cornerCurve = .continuous
         heightAnchor.constraint(equalToConstant: style.rowHeight).isActive = true
-        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!
-            .withSymbolConfiguration(.init(pointSize: style.font.pointSize, weight: .medium))!)
+        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: style.font.pointSize, weight: .medium)) ?? NSImage())
         icon.contentTintColor = color
         let l = NSTextField(labelWithString: title)
         l.font = style.font; l.textColor = color
