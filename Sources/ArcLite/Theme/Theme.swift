@@ -55,7 +55,7 @@ enum ThemeResolver {
         func pick(_ key: String, wallpaper: NSColor?, system: NSColor?) -> NSColor? {
             config.color(key) ?? file[key].flatMap(ConfigValue.color) ?? wallpaper ?? system
         }
-        let accentRaw = pick("accent-color", wallpaper: wp?.accents.first, system: NSColor.controlAccentColor.usingColorSpace(.sRGB))!
+        let accentRaw = pick("accent-color", wallpaper: wp?.accents.first, system: NSColor.controlAccentColor.usingColorSpace(.sRGB)) ?? .systemBlue
         let tint = pick("window-tint-color", wallpaper: wp?.dominant, system: nil)
         let tintOpacity = config.cgFloat("window-tint-opacity")
 
@@ -68,7 +68,7 @@ enum ThemeResolver {
         let bg = tint.map { glassBase.blended(withFraction: tintOpacity, of: $0) ?? glassBase } ?? glassBase
         let minContrast = config.cgFloat("min-text-contrast")
 
-        let fgWanted = pick("foreground-color", wallpaper: nil, system: dark ? .white : NSColor(white: 0.08, alpha: 1))!
+        let fgWanted = pick("foreground-color", wallpaper: nil, system: dark ? .white : NSColor(white: 0.08, alpha: 1)) ?? .labelColor
         let fg = Contrast.ensure(fgWanted, on: bg, ratio: minContrast)
         let secondary = Contrast.ensure(fgWanted.withAlphaComponent(1).blended(withFraction: 0.35, of: bg) ?? fgWanted,
                                         on: bg, ratio: max(3, minContrast * 0.7))
