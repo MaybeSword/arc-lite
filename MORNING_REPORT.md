@@ -85,7 +85,24 @@ From docs/memory.md (release build, 20 light sites, macOS 26.6, M4 with 16 GB):
 
 The app process itself stays at about 50 MB with 20 tabs. It does not grow over open and close cycles.
 
-## Next 5 things, ranked
+## Update, Oct 27 morning: the next 5 are built
+
+Branch `next-five` (from `overnight-mvp`). Nothing was pushed. 147 unit tests pass (2 skipped).
+
+| # | Feature | Checked in the app |
+|---|---|---|
+| 1 | Drag to reorder tabs and folders, pin or unpin by dragging, drop on a Space, new folder, rename in place | Yes: a Today tab dragged into a folder, a pinned tab moved to the top, a folder renamed, all saved |
+| 2 | Real nested folders, empty Arc folders kept, old state files converted | Yes: Docs › Inner › Doc 2 and an empty folder shown |
+| 3 | History and archive search in the command bar (`history:`, `archive:`) | Yes: visited pages listed with Space and time |
+| 4 | Multiple windows (⌘N, File > New Window) and Peek | Yes: Peek card, Open as Tab, second window, "Show Here" placeholder, window close |
+| 5 | Content blocking (`content-blocking = true`, off by default) | Yes: a blocked image was never requested and an allowed one loaded. Real EasyList and EasyPrivacy compile to 110,000 rules in about 3 s |
+
+Notes:
+- Your config file was not touched. The 10 new keys use their defaults; `--list-options` shows them.
+- Extra windows are not restored at launch, only the main one.
+- Cleanup: the leftover folders and the test cookie store were moved to the Trash (`~/.Trash/arclite-cleanup-075315`), not deleted. Empty the Trash to free the space.
+
+## Next 5 things, ranked (original list)
 
 1. **Drag to reorder** tabs, pinned tabs and folders in the sidebar. A way to make and rename folders in the app.
 2. **Real nested folders** (a tree, not "Outer / Inner" names), and keep empty Arc folders.
