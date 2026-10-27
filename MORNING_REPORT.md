@@ -102,6 +102,16 @@ Notes:
 - Extra windows are not restored at launch, only the main one.
 - Cleanup: the leftover folders and the test cookie store were moved to the Trash (`~/.Trash/arclite-cleanup-075315`), not deleted. Empty the Trash to free the space.
 
+### Bug fixes after that
+
+- A session file missing a field was set aside as unreadable. It now loads, with defaults for what is missing.
+- A link dropped on the toolbar or address area of the sidebar was pinned at the top. Drops now count only over the tab list.
+- Renaming a folder stopped when another tab opened or closed. The rename now keeps going.
+- Reopening a tab from the archive left it in ⌘⇧T's list (and the reverse), so it could open twice. Both lists now stay in step.
+- In the command bar, "content bl" now ranks "Turn Content Blocking Off" first. A query can match the start of any word in a command's name.
+- Sorting a config with thousands of problems took 2.5 s; it now takes well under 1 s.
+- ⌘N, Escape on the command bar and Escape on Peek were checked with real key presses and work. Earlier misses came from the test tool, not the app.
+
 ## Next 5 things, ranked (original list)
 
 1. **Drag to reorder** tabs, pinned tabs and folders in the sidebar. A way to make and rename folders in the app.
