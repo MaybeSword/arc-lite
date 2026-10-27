@@ -20,6 +20,8 @@ Your config is at `~/.config/arclite/config`. It lists all 64 options, commented
 
 ## Things to know first
 
+**Done (Oct 27):** you answered both system dialogs and emptied the Trash, so items 1, 2 and 4 below are finished.
+
 1. **Two system dialogs may be on screen.** Click **Deny** on "xcodebuild wants to use ... github.com" (left over from my stopped Crest build test). Click **Don't Allow** on "Allow ArcLite to find devices on local networks?" unless you browse local dev servers on other machines.
 2. **Test cookies.** Before 00:20, test runs used the real WebKit stores of the default "Personal" and "Work" Spaces. They may hold cookies from httpbin.org, github.com and other test sites. To start clean, quit ArcLite and run:
    `rm -rf ~/Library/WebKit/dev.arclite.browser`
