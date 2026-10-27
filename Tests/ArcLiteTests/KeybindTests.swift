@@ -65,3 +65,11 @@ final class KeybindTests: XCTestCase {
 
     static let fKeyCodes: [UInt16?] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
 }
+
+final class CommandRankTests: XCTestCase {
+    func testQueryMayStartAnyWord() {
+        XCTAssertTrue(CommandBar.startsWord("Turn Content Blocking Off", "content bl"))
+        XCTAssertTrue(CommandBar.startsWord("Reload Config", "reload c"))
+        XCTAssertFalse(CommandBar.startsWord("Reload Config", "onfig"), "middle of a word")
+    }
+}

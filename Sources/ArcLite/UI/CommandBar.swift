@@ -197,9 +197,9 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             needsLayout = true
             return
         }
-        // A command whose name starts with the query goes first, so "reload c" + Enter runs it.
+        // A command with a word that starts the query goes first, so "reload c" + Enter runs it.
         let commands = browser.commands().filter { lq.isEmpty || $0.title.lowercased().contains(lq) }
-        if lq.count >= 2 { out += commands.filter { $0.title.lowercased().hasPrefix(lq) } }
+        if lq.count >= 2 { out += commands.filter { Self.startsWord($0.title, lq) } }
         if !q.isEmpty {
             let (url, isSearch) = browser.resolveInput(q)
             out.append(Item(title: isSearch ? "Search for “\(q)”" : "Open \(url?.absoluteString ?? q)",
@@ -223,13 +223,19 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             out += archiveItems(q, limit: n - h.count)
         }
         // Commands.
-        for c in commands where !(lq.count >= 2 && c.title.lowercased().hasPrefix(lq)) {
+        for c in commands where !(lq.count >= 2 && Self.startsWord(c.title, lq)) {
             out.append(c)
         }
         items = Array(out.prefix(style.commandBarMaxResults))
         selected = 0
         renderRows()
         needsLayout = true
+    }
+
+    /// The query starts the title or one of its words: "content bl" finds "Turn Content Blocking Off".
+    static func startsWord(_ title: String, _ lq: String) -> Bool {
+        let t = title.lowercased()
+        return t.hasPrefix(lq) || t.contains(" " + lq)
     }
 
     private static let ago: RelativeDateTimeFormatter = {

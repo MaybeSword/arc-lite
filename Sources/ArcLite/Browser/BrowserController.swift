@@ -237,6 +237,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 guard let si = spaces.firstIndex(where: { $0.spec.name == name }) else {
                     showNotice("Can't reopen: the Space \(name) is gone"); return
                 }
+                // Reopened, so it leaves the archive too.
+                if let a = archive.tabs.last(where: { $0.url == url.absoluteString && $0.space == name }) { archive.remove(a) }
                 switchSpace(to: si); openTab(url: url)
             }
         case "reload": if let t = activeTab { if t.webView == nil { select(t) } else { wv?.reload() } }
@@ -448,6 +450,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func reopen(_ a: ArchivedTab) {
         guard let u = URL(string: a.url) else { return }
         archive.remove(a)
+        closedTabs.removeAll { $0.0 == u && $0.1 == a.space }
         let sp = spaces.first { $0.spec.name == a.space } ?? activeSpace
         let t = openTab(url: u, in: sp)
         if t.title.isEmpty { t.title = a.title }
