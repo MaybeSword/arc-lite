@@ -720,18 +720,19 @@ final class BrowserController: NSObject, NSWindowDelegate {
         guard let path = config.path("arc-import-path") else { return }
         do {
             let imported = try ArcImport.read(path)
+            let existing = Dictionary(spaces.map { ($0.spec.name, Set($0.pinned.compactMap(\.pinnedURL))) },
+                                      uniquingKeysWith: { a, b in a.union(b) })
+            let plan = ArcImport.plan(imported, existing: existing)
+            if !plan.newSpaces.isEmpty {
+                state.extraSpaces.append(contentsOf: plan.newSpaces)
+                syncSpaces()
+            }
             var added = 0
-            for sp in imported {
-                if !spaces.contains(where: { $0.spec.name == sp.spec.name }) {
-                    state.extraSpaces.append(sp.spec)
-                    syncSpaces()
-                }
-                guard let target = spaces.first(where: { $0.spec.name == sp.spec.name }) else { continue }
-                for (title, url, folder) in sp.pinned where !target.pinned.contains(where: { $0.pinnedURL == url }) {
-                    let t = Tab(url: url, title: title, pinned: true)
-                    t.folder = folder
-                    target.pinned.append(t); added += 1
-                }
+            for (name, p) in plan.tabs {
+                guard let target = spaces.first(where: { $0.spec.name == name }) else { continue }
+                let t = Tab(url: p.url, title: p.title, pinned: true)
+                t.folder = p.folder
+                target.pinned.append(t); added += 1
             }
             applyTheme()
             saveNow()
