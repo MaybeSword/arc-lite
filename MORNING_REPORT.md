@@ -27,3 +27,9 @@ Last update: see the bottom of this file.
 - 23:20 First build launched. Screenshots taken. Hot reload and error notice confirmed.
 - 23:45 You asked for a Safari-like, Apple-native UI. Added to the plan for the glass/UI agent.
 - 23:50 Moved work to `~/dev/arc-lite`, branch `overnight-mvp`. Writing config unit tests.
+- 23:50 Crest WebKit test build was blocked by the session's safety check (it runs a third-party project's build scripts). Not needed after your choice of WebKit. Crest code is not used.
+- 23:52 checkpoint-0: config core with 14 unit tests. Fixed a reload stall on very long unknown keys. Fixed default keybinds being listed twice when uncommented.
+- 23:53 Swarm started: UI/glass, palette, importer, tab lifecycle, user CSS. Each works in its own git worktree.
+- 23:58 Importer merged. Real Arc file (read from a /tmp copy, then deleted): 4 Spaces, 37 pinned tabs, 4 folders, depth 1. An independent Python count matches. Fixtures use only example.com URLs.
+- 00:00 User CSS merged, checkpoint-7. Runs in an isolated WebKit content world. Live edits confirmed on screen (docs/screens/css-*.png).
+- 00:01 Pinned folders added to the model, saved state and import. Sidebar folder display comes after the UI merge.
