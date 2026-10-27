@@ -233,7 +233,7 @@ final class UserCSSInjector {
 
     private func rewatch(force: Bool = false) {
         let fm = FileManager.default
-        let dirs = Set(allFiles.map { $0.deletingLastPathComponent().path })
+        let dirs = Set(allFiles.flatMap { [$0, $0.resolvingSymlinksInPath()] }.map { $0.deletingLastPathComponent().path })
         let existing = dirs.filter { var d: ObjCBool = false; return fm.fileExists(atPath: $0, isDirectory: &d) && d.boolValue }
         if force || existing != watchedDirs { startStream(Array(existing)) }
         let needPoll = existing.count < dirs.count || (stream == nil && !dirs.isEmpty)
@@ -278,9 +278,20 @@ final class UserCSSInjector {
         watchedDirs = Set(dirs)
     }
 
+    /// Real path of the folder plus the file name, so `/tmp/x.css` and `/private/tmp/x.css` compare equal
+    /// even after the file was deleted (symlink resolution needs the file to exist; the folder still does).
+    static func watchKey(_ path: String) -> String {
+        let u = URL(fileURLWithPath: path)
+        let dir = u.deletingLastPathComponent().path
+        let real = realpath(dir, nil).map { p -> String in defer { free(p) }; return String(cString: p) } ?? dir
+        return real + "/" + u.lastPathComponent
+    }
+
     private func filesChanged(_ paths: [String]) {
-        let watched = Set(allFiles.flatMap { [$0.path, $0.resolvingSymlinksInPath().path] })
-        let hit = paths.contains { watched.contains($0) || watched.contains(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path) }
+        var watched = Set(allFiles.map { Self.watchKey($0.path) })
+        // Also catch edits to the target of a symlinked CSS file.
+        for f in allFiles { watched.insert(Self.watchKey(f.resolvingSymlinksInPath().path)) }
+        let hit = paths.contains { watched.contains(Self.watchKey($0)) }
         guard hit else { return }
         // FSEvents already coalesces by `latency`; this only merges the burst some editors write.
         debounce?.cancel()

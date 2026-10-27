@@ -84,6 +84,12 @@ final class UserCSSTests: XCTestCase {
         XCTAssertEqual(failures, [missing])
     }
 
+    func testWatchKeyIgnoresTmpSymlinkEvenForMissingFiles() {
+        XCTAssertEqual(UserCSSInjector.watchKey("/tmp/nope-\(UUID().uuidString).css").hasPrefix("/private/tmp/"), true)
+        let name = "gone-\(UUID().uuidString).css"
+        XCTAssertEqual(UserCSSInjector.watchKey("/tmp/" + name), UserCSSInjector.watchKey("/private/tmp/" + name))
+    }
+
     // MARK: Escaping (proved by evaluating the JS)
 
     static let nasty: [String] = [
