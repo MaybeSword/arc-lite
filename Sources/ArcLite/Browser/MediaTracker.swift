@@ -35,6 +35,14 @@ enum MediaTracker {
         ucc.add(WeakScriptHandler(handler), name: handlerName)
     }
 
+    /// Removes the handler when the web view goes away. WebKit's handler bookkeeping retains the
+    /// controller, so without this every closed or discarded tab leaks its controller, handler and
+    /// user scripts (measured: one per web view, never freed).
+    static func uninstall(from ucc: WKUserContentController) {
+        ucc.removeAllScriptMessageHandlers()
+        ucc.removeAllUserScripts()
+    }
+
     /// Parses a message into (frame id, playing).
     static func parse(_ body: Any) -> (String, Bool)? {
         guard let d = body as? [String: Any], let id = d["id"] as? String, let p = d["playing"] as? Bool else { return nil }

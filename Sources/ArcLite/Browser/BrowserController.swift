@@ -154,6 +154,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             return s
         }
         // Tabs of a Space removed from the config are released; their saved state stays in state.json.
+        for (name, s) in old where !specs.contains(where: { $0.name == name }) { s.allTabs.forEach(destroy) }
         activeSpaceIndex = spaces.firstIndex { $0.spec.name == activeName } ?? 0
         if sidebar != nil { showActiveTab() }
     }
@@ -518,6 +519,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private func destroy(_ tab: Tab) {
         tab.observations = []
+        if let ucc = tab.webView?.configuration.userContentController,
+           !spaces.contains(where: { $0.allTabs.contains { $0 !== tab && $0.webView?.configuration.userContentController === ucc } }) {
+            // A popup shares its opener's controller, so only the last web view using it detaches it.
+            MediaTracker.uninstall(from: ucc)
+        }
         tab.webView?.stopLoading()
         tab.webView?.removeFromSuperview()
         tab.webView = nil
