@@ -1,7 +1,9 @@
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var browser: BrowserController!
+    private var browser: BrowserController?
+    /// URLs and files AppKit hands over before applicationDidFinishLaunching (launch by clicking a link).
+    private var pendingURLs: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let cm = ConfigManager.shared
@@ -9,9 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let diags = cm.reload()
         Log.write("launch: config \(ConfigManager.configFile.path), \(diags.count) problem(s)")
         buildMenu()
-        browser = BrowserController()
+        let browser = BrowserController()
+        self.browser = browser
         browser.showWindow()
-        for u in CLI.urlsToOpen() { browser.openTab(url: u) }
+        for u in CLI.urlsToOpen() + pendingURLs { browser.openTab(url: u) }
+        pendingURLs = []
         // Notices from the first load were sent before the window existed.
         if let first = diags.first {
             browser.showNotice(diags.count == 1 ? first.description : "\(first.description) (+\(diags.count - 1) more, see log)")
@@ -20,11 +24,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { browser.showWindow() }
+        if !flag { browser?.showWindow() }
         return true
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        guard let browser else { pendingURLs += urls; return }
         for u in urls { browser.openTab(url: u) }
     }
 

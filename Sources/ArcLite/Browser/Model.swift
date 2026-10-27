@@ -18,10 +18,16 @@ struct SpaceSpec: Codable, Equatable {
     }
 
     /// A stable UUID per Space name: the identity of its separate website data store.
-    var dataStoreID: UUID {
+    var dataStoreID: UUID { Self.storeID("arclite.space.\(name)") }
+
+    /// With space-separate-cookies off, every Space uses the default store, except in a --config run,
+    /// which gets one store of its own so it never reads or writes the real profile's cookies.
+    static var sharedStoreID: UUID? { ConfigManager.overridePath == nil ? nil : storeID("arclite.shared") }
+
+    static func storeID(_ key: String) -> UUID {
         // A --config run gets its own stores, so test runs never share cookies with the real Spaces.
         let salt = ConfigManager.overridePath.map { "|\($0.standardizedFileURL.path)" } ?? ""
-        let d = Array(SHA256.hash(data: Data("arclite.space.\(name)\(salt)".utf8)))
+        let d = Array(SHA256.hash(data: Data("\(key)\(salt)".utf8)))
         var b = Array(d.prefix(16))
         b[6] = (b[6] & 0x0f) | 0x50; b[8] = (b[8] & 0x3f) | 0x80
         return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
@@ -93,14 +99,37 @@ struct SavedState: Codable {
         return dir.appendingPathComponent("state.json")
     }
 
-    static func load() -> SavedState {
-        guard let d = try? Data(contentsOf: url) else { return SavedState() }
+    static func load() -> SavedState { load(from: url).state }
+
+    /// Reads a saved session. A file that exists but cannot be decoded is copied to
+    /// `state.json.unreadable-<date>` first (returned as `backup`), so the next save, which starts
+    /// from an empty session, never destroys the only copy of the user's tabs.
+    static func load(from file: URL, now: Date = Date()) -> (state: SavedState, backup: URL?) {
+        guard FileManager.default.fileExists(atPath: file.path) else { return (SavedState(), nil) }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        return (try? dec.decode(SavedState.self, from: d)) ?? SavedState()
+        do {
+            let d = try Data(contentsOf: file)
+            return (try dec.decode(SavedState.self, from: d), nil)
+        } catch {
+            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd-HHmmss"
+            var backup = file.appendingPathExtension("unreadable-\(f.string(from: now))")
+            var n = 2
+            while FileManager.default.fileExists(atPath: backup.path) {
+                backup = file.appendingPathExtension("unreadable-\(f.string(from: now))-\(n)"); n += 1
+            }
+            do { try FileManager.default.copyItem(at: file, to: backup) } catch {
+                Log.write("state: cannot read \(file.path) and cannot back it up: \(error)")
+                return (SavedState(), nil)
+            }
+            Log.write("state: cannot read \(file.path) (\(error)); saved a copy at \(backup.path)")
+            return (SavedState(), backup)
+        }
     }
 
-    func save() {
+    func save() { save(to: Self.url) }
+
+    func save(to file: URL) {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = .prettyPrinted
-        if let d = try? enc.encode(self) { try? d.write(to: Self.url, options: .atomic) }
+        do { try enc.encode(self).write(to: file, options: .atomic) } catch { Log.write("state: cannot save \(file.path): \(error)") }
     }
 }
