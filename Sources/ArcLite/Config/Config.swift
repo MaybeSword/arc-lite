@@ -96,14 +96,14 @@ enum ConfigParser {
                 let line = rawLine.trimmingCharacters(in: .whitespaces)
                 if line.isEmpty || line.hasPrefix("#") { continue }
                 guard let eq = line.firstIndex(of: "=") else {
-                    diags.append(Diagnostic(file: url, line: i + 1, message: "expected key = value, got \"\(line)\""))
+                    diags.append(Diagnostic(file: url, line: i + 1, message: "expected key = value, got \"\(line.prefix(64))\""))
                     continue
                 }
                 let key = line[..<eq].trimmingCharacters(in: .whitespaces)
                 var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
                 if value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") { value = String(value.dropFirst().dropLast()) }
                 guard let def = Schema.byKey[key] else {
-                    diags.append(Diagnostic(file: url, line: i + 1, message: "unknown key \"\(key)\"" + suggestion(for: key)))
+                    diags.append(Diagnostic(file: url, line: i + 1, message: "unknown key \"\(key.prefix(64))\"" + suggestion(for: key)))
                     continue
                 }
                 if def.key == "config-file" {
@@ -121,6 +121,8 @@ enum ConfigParser {
     }
 
     private static func suggestion(for key: String) -> String {
+        // Edit distance is O(n·m); a long junk key would stall the reload.
+        guard key.count <= 64 else { return "" }
         let best = Schema.options.map { ($0.key, distance($0.key, key)) }.min { $0.1 < $1.1 }
         if let best, best.1 <= 3 { return " (did you mean \(best.0)?)" }
         return ""
@@ -165,6 +167,8 @@ struct Config: Equatable {
                     diags.append(Diagnostic(file: e.file, line: e.line, message: "\(e.key): \(err); ignored"))
                     continue
                 }
+                // Uncommenting a default keybind must not list it twice.
+                if def.appendsToDefaults, cfg.values[e.key]?.contains(e.value) == true { continue }
                 cfg.values[e.key, default: []].append(e.value)
             } else {
                 if e.value.isEmpty { cfg.values[e.key] = def.defaults; continue }

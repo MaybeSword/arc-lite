@@ -1,0 +1,29 @@
+# Morning report (live log)
+
+Last update: see the bottom of this file.
+
+## Base chosen: native WebKit (Swift + AppKit + WKWebView)
+
+- **Flecha:** cloned and read. It is Chromium 158 plus about 45 patches and a TypeScript shell extension. A build needs about 50 to 70 GB of disk (source, toolchains, `out/`). This Mac had 20 GB free. It cannot build here. Failed at Phase 1.
+- **Crest** (pauljoda/Crest, MPL-2.0): cloned and read. It is 240k lines of Swift. Its Chromium engine is also a source build of about 10 GB of source plus build output, so it cannot build here either. It also has a WebKit-only `Crest` scheme; I time-boxed a test build of it (result below).
+- **CEF fallback:** not used. You were awake at about 23:40 and chose to stay on WebKit because you want low RAM use. WebKit also lets every feature (0 to 7) ship, while the CEF rule allowed only 0, 1, 3 and 4.
+- **Result:** ArcLite is my own native browser (about 2,500 lines). It reuses no code from Flecha or Crest. It rebuilds their ideas: Spaces with separate cookies, pinned tabs that return to their URL, Today tabs that archive, a command bar and Arc import.
+
+## Feature status
+
+| # | Feature | Status |
+|---|---|---|
+| 0 | Config system | in progress |
+| 1 | Build, tabs, address bar | works (first build) |
+| 2 | Spaces, pinned tabs, cookies per Space | works (first build) |
+| 3 | Frosted glass | works (first build) |
+| 4 | Wallpaper theming | works (first build) |
+| 5 | Arc import | partial: no folders yet |
+| 6 | Tab freeze and discard | works (first build), not measured |
+| 7 | User CSS | works (first build), not tested |
+
+## Log
+
+- 23:20 First build launched. Screenshots taken. Hot reload and error notice confirmed.
+- 23:45 You asked for a Safari-like, Apple-native UI. Added to the plan for the glass/UI agent.
+- 23:50 Moved work to `~/dev/arc-lite`, branch `overnight-mvp`. Writing config unit tests.

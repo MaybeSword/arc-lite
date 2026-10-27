@@ -13,5 +13,10 @@ let package = Package(
                 .linkedFramework("QuickLookThumbnailing"),
             ]
         ),
+        .testTarget(
+            name: "ArcLiteTests",
+            dependencies: ["ArcLite"],
+            path: "Tests/ArcLiteTests"
+        ),
     ]
 )
