@@ -226,7 +226,7 @@ enum Schema {
                   description: "Domain never frozen or discarded (subdomains included).",
                   category: "Tabs", repeatable: true),
         OptionDef(key: "tab-archive-timeout", kind: .duration, defaults: ["12h"],
-                  description: "Today (unpinned) tabs unused this long are closed, like Arc. 0 = never.",
+                  description: "Today (unpinned) tabs unused this long are closed and moved to the archive, like Arc. 0 = never.",
                   category: "Tabs"),
         OptionDef(key: "closed-tab-history", kind: .int(0...1000), defaults: ["100"],
                   description: "How many closed tabs reopen-closed-tab remembers. 0 turns it off.",
@@ -245,6 +245,23 @@ enum Schema {
         OptionDef(key: "tab-discard-keep-history", kind: .bool, defaults: ["true"],
                   description: "Discarded tabs remember back/forward history and scroll position and restore them when reloaded.",
                   category: "Tabs"),
+
+        // History
+        OptionDef(key: "history", kind: .bool, defaults: ["true"],
+                  description: "Remember visited pages, per Space, so the command bar can find them. Saved in history.json beside state.json.",
+                  category: "History"),
+        OptionDef(key: "history-max-entries", kind: .int(0...200_000), defaults: ["10000"],
+                  description: "Most pages history keeps (the least recently visited go first). 0 keeps none.",
+                  category: "History"),
+        OptionDef(key: "archive-keep", kind: .duration, defaults: ["30d"],
+                  description: "How long closed and auto-archived Today tabs stay in the archive. 0 = forever.",
+                  category: "History"),
+        OptionDef(key: "archive-max-entries", kind: .int(0...50_000), defaults: ["2000"],
+                  description: "Most tabs the archive keeps. 0 turns the archive off.",
+                  category: "History"),
+        OptionDef(key: "command-bar-history-results", kind: .int(0...30), defaults: ["4"],
+                  description: "Most history and archive rows the command bar mixes in while you type. \"history:\" or \"archive:\" in front of the query lists only those.",
+                  category: "History"),
 
         // Spaces
         OptionDef(key: "space", kind: .custom("Name,color|auto,emoji", validateSpace),

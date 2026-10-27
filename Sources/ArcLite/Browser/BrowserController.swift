@@ -38,6 +38,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var faviconCache: [String: NSImage] = [:]
     /// Separate data stores are fixed at launch (space-separate-cookies needs a restart).
     private let separateCookies: Bool
+    let history = HistoryStore(file: SavedState.directory.appendingPathComponent("history.json"))
+    let archive = ArchiveStore(file: SavedState.directory.appendingPathComponent("archive.json"))
 
     var activeSpace: Space { spaces[activeSpaceIndex] }
     var activeTab: Tab? { activeSpace.activeTab }
@@ -103,6 +105,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             self?.saveNow()
+            self?.history.saveNow(sync: true)
+            self?.archive.save(sync: true)
         }
         DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main) { [weak self] _ in
             self?.applyTheme()
@@ -128,6 +132,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private func apply(config c: Config, changed: Set<String>) {
         keymap = Keybinds.table(from: c)
+        history.maxEntries = c.bool("history") ? c.int("history-max-entries") : 0
+        history.prune()
+        archive.maxEntries = c.int("archive-max-entries")
+        archive.keep = c.duration("archive-keep")
+        archive.prune()
         if changed.contains(where: { $0.hasPrefix("space") }) { syncSpaces() }
         wallpaper.configure(interval: c.duration("wallpaper-poll-interval"), colors: c.int("wallpaper-palette-colors"),
                             enabled: c.string("theme") == "wallpaper")
@@ -325,6 +334,22 @@ final class BrowserController: NSObject, NSWindowDelegate {
             .init(title: "Import from Arc", subtitle: "Spaces and pinned tabs", symbol: "square.and.arrow.down") { [weak self] in self?.perform("import-arc") },
             .init(title: "Toggle Sidebar", subtitle: "", symbol: "sidebar.left") { [weak self] in self?.perform("toggle-sidebar") },
             .init(title: "Show Log", subtitle: Log.url.lastPathComponent, symbol: "list.bullet.rectangle") { NSWorkspace.shared.open(Log.url) },
+            .init(title: "Search History", subtitle: "Pages you visited", symbol: "clock") { [weak self] in
+                self?.commandBar.show(newTab: true, text: "history: ", selectAll: false)
+            },
+            .init(title: "Search Archive", subtitle: "Closed and archived tabs", symbol: "archivebox") { [weak self] in
+                self?.commandBar.show(newTab: true, text: "archive: ", selectAll: false)
+            },
+            .init(title: "Clear History", subtitle: "\(history.entries.count) page(s)", symbol: "trash") { [weak self] in
+                self?.history.clear(); self?.showNotice("History cleared")
+            },
+            .init(title: "Clear Archive", subtitle: "\(archive.tabs.count) tab(s)", symbol: "trash") { [weak self] in
+                self?.archive.clear(); self?.showNotice("Archive cleared")
+            },
+            .init(title: "New Folder", subtitle: "In the pinned section", symbol: "folder.badge.plus") { [weak self] in
+                guard let self else { return }
+                self.newFolder(in: self.activeSpace)
+            },
         ]
         if let t = activeTab {
             out.append(.init(title: t.pinned ? "Unpin Tab" : "Pin Tab", subtitle: "", symbol: "pin") { [weak self] in self?.togglePin(t) })
@@ -446,7 +471,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if wasActive { sp.activeTabID = sp.today.last?.id }
         } else {
             let keep = config.int("closed-tab-history")
-            if remember, let u = tab.url, keep > 0 { closedTabs.append((u, sp.spec.name)) }
+            if remember, let u = tab.url {
+                if keep > 0 { closedTabs.append((u, sp.spec.name)) }
+                archive.add(url: u, title: tab.title, space: sp.spec.name, auto: false)
+            }
             if closedTabs.count > keep { closedTabs.removeFirst(closedTabs.count - keep) }
             let order = sp.pinned + sp.today.reversed()
             let idx = order.firstIndex { $0 === tab } ?? 0
@@ -459,6 +487,15 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
         if sp === activeSpace { showActiveTab() } else { sidebar.rebuild() }
         scheduleSave()
+    }
+
+    /// Reopens an archived tab in the Space it was closed in (the current one if that Space is gone).
+    func reopen(_ a: ArchivedTab) {
+        guard let u = URL(string: a.url) else { return }
+        archive.remove(a)
+        let sp = spaces.first { $0.spec.name == a.space } ?? activeSpace
+        let t = openTab(url: u, in: sp)
+        if t.title.isEmpty { t.title = a.title }
     }
 
     /// Selects the first tab showing `url`, or opens a new one (measurement runs).
@@ -586,6 +623,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
             w.observe(\.title, options: [.new]) { [weak self, weak tab] w, _ in
                 guard let tab, let t = w.title, !t.isEmpty else { return }
                 tab.title = t
+                if let self, let u = tab.url, let sp = self.spaces.first(where: { $0.allTabs.contains { $0 === tab } }) {
+                    self.history.updateTitle(url: u, space: sp.spec.name, title: t)
+                }
                 self?.tabChanged(tab)
             },
             w.observe(\.url, options: [.new]) { [weak self, weak tab] w, _ in
@@ -672,7 +712,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
         for (id, action) in TabLifecycle.decide(snap.map(\.0), now: Date(), policy: .init(config: config)) {
             guard let (t, s) = byID[id] else { continue }
             switch action {
-            case .archive: s.today.removeAll { $0 === t }; destroy(t); changed = true
+            case .archive:
+                if let u = t.url { archive.add(url: u, title: t.title, space: s.spec.name, auto: true) }
+                s.today.removeAll { $0 === t }; destroy(t); changed = true
             case .discard: unload(t); changed = true
             case .freeze: freezeTab(t)
             case .none: break
@@ -893,7 +935,8 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard let (t, _) = tab(for: webView) else { return }
+        guard let (t, s) = tab(for: webView) else { return }
+        if config.bool("history"), let u = webView.url { history.record(url: u, title: webView.title ?? t.title, space: s.spec.name) }
         fetchFavicon(for: t)
         if t === activeTab { sidebar.updateAddress() }
     }

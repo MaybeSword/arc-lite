@@ -99,13 +99,16 @@ struct SavedState: Codable {
 
     private enum CodingKeys: String, CodingKey { case spaces, activeSpace, extraSpaces }
 
-    static var url: URL {
-        // With --config, state lives beside that config, so test runs never touch the real session.
+    /// Where the session, history and archive live. With --config, beside that config, so test runs
+    /// never touch the real ones.
+    static var directory: URL {
         let dir = ConfigManager.overridePath != nil ? ConfigManager.configDirectory
             : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ArcLite")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("state.json")
+        return dir
     }
+
+    static var url: URL { directory.appendingPathComponent("state.json") }
 
     static func load() -> SavedState { load(from: url).state }
 

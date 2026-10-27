@@ -91,7 +91,8 @@ final class CommandBar: NSView, NSTextFieldDelegate {
 
     var isOpen: Bool { !isHidden }
 
-    func show(newTab: Bool, text: String = "", find: Bool = false) {
+    /// `selectAll: false` puts the cursor after `text` (a "history: " prefix to type after).
+    func show(newTab: Bool, text: String = "", find: Bool = false, selectAll: Bool = true) {
         style = UIStyle.current
         applyStyle()
         newTabMode = newTab
@@ -107,7 +108,8 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         refresh()
         layoutSubtreeIfNeeded()
         window?.makeFirstResponder(field)
-        field.currentEditor()?.selectAll(nil)
+        if selectAll { field.currentEditor()?.selectAll(nil) }
+        else { field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0) }
         if wasHidden {
             panel.alphaValue = 0
             panel.layer?.transform = CATransform3DMakeTranslation(0, 10, 0)
@@ -180,6 +182,20 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             needsLayout = true
             return
         }
+        // "history:" and "archive:" list only those, newest or best first.
+        for (prefix, archiveOnly) in [("history:", false), ("archive:", true)] where lq.hasPrefix(prefix) {
+            let rest = String(q.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+            out = archiveOnly ? archiveItems(rest, limit: style.commandBarMaxResults)
+                : historyItems(rest, limit: style.commandBarMaxResults, newTab: newTab, skipOpen: false)
+            if out.isEmpty {
+                out.append(Item(title: archiveOnly ? "Nothing in the archive matches" : "No history matches", subtitle: "", symbol: "questionmark.circle") {})
+            }
+            items = out
+            selected = 0
+            renderRows()
+            needsLayout = true
+            return
+        }
         // A command whose name starts with the query goes first, so "reload c" + Enter runs it.
         let commands = browser.commands().filter { lq.isEmpty || $0.title.lowercased().contains(lq) }
         if lq.count >= 2 { out += commands.filter { $0.title.lowercased().hasPrefix(lq) } }
@@ -198,6 +214,13 @@ final class CommandBar: NSView, NSTextFieldDelegate {
                 })
             }
         }
+        // History, then closed tabs.
+        if !lq.isEmpty {
+            let n = browser.config.int("command-bar-history-results")
+            let h = historyItems(q, limit: n, newTab: newTab, skipOpen: true)
+            out += h
+            out += archiveItems(q, limit: n - h.count)
+        }
         // Commands.
         for c in commands where !(lq.count >= 2 && c.title.lowercased().hasPrefix(lq)) {
             out.append(c)
@@ -206,6 +229,39 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         selected = 0
         renderRows()
         needsLayout = true
+    }
+
+    private static let ago: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .short
+        return f
+    }()
+
+    private func spaceLabel(_ name: String) -> String {
+        browser.spaces.first { $0.spec.name == name }.map { "\($0.spec.emoji) \(name)" } ?? name
+    }
+
+    /// History rows. `skipOpen` leaves out pages already open as tabs (they show as Switch to Tab).
+    private func historyItems(_ q: String, limit: Int, newTab: Bool, skipOpen: Bool) -> [Item] {
+        guard limit > 0 else { return [] }
+        let open = skipOpen ? Set(browser.spaces.flatMap(\.allTabs).compactMap { $0.url?.absoluteString }) : []
+        let found = q.isEmpty ? browser.history.recent(limit: limit) : browser.history.search(q, limit: limit + open.count)
+        var seen = Set<String>()
+        return found.filter { !open.contains($0.url) && seen.insert($0.url).inserted }.prefix(limit).map { e in
+            Item(title: e.title.isEmpty ? e.url : e.title,
+                 subtitle: "History · \(spaceLabel(e.space)) · \(Self.ago.localizedString(for: e.lastVisit, relativeTo: Date()))",
+                 symbol: "clock") { [weak browser] in browser?.navigate(e.url, newTab: newTab) }
+        }
+    }
+
+    /// Archived tab rows; choosing one reopens it in its Space.
+    private func archiveItems(_ q: String, limit: Int) -> [Item] {
+        guard limit > 0 else { return [] }
+        return browser.archive.search(q, limit: limit).map { a in
+            Item(title: a.title.isEmpty ? a.url : a.title,
+                 subtitle: "\(a.auto ? "Archived" : "Closed") · \(spaceLabel(a.space)) · \(Self.ago.localizedString(for: a.closedAt, relativeTo: Date()))",
+                 symbol: "archivebox") { [weak browser] in browser?.reopen(a) }
+        }
     }
 
     private func renderRows() {
