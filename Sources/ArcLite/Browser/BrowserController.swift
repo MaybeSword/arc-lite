@@ -17,12 +17,16 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private(set) var commandBar: CommandBar!
 
     private(set) var spaces: [Space] = []
+    /// Spaces removed from the config this session, unloaded, by name (see syncSpaces).
+    private var removedSpaces: [String: Space] = [:]
     private(set) var activeSpaceIndex = 0
     private(set) var theme: ResolvedTheme
     var config: Config { ConfigManager.shared.config }
     private var keymap: [KeyCombo: String] = [:]
     let wallpaper = WallpaperWatcher()
-    private var state = SavedState.load()
+    private var state: SavedState
+    /// Copy of a state.json that could not be read at launch (the user is told once the window is up).
+    private var unreadableStateBackup: URL?
     private var lifecycleTimer: Timer?
     private var memoryPressure: DispatchSourceMemoryPressure?
     private var closedTabs: [(URL, Int)] = []
@@ -41,8 +45,12 @@ final class BrowserController: NSObject, NSWindowDelegate {
                           backing: .buffered, defer: false)
         theme = ThemeResolver.resolve(config: ConfigManager.shared.config, palette: nil, spaces: [], systemDark: false)
         separateCookies = ConfigManager.shared.config.bool("space-separate-cookies")
+        (state, unreadableStateBackup) = SavedState.load(from: SavedState.url)
         super.init()
 
+        // This controller owns the window. AppKit's default for code-made windows releases them on
+        // close, which leaves `window` dangling and crashes on the next use (Dock reopen, a config reload).
+        window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isOpaque = false
@@ -102,6 +110,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         Glass.setWindowBlur(window, radius: config.int("window-glass-blur"))
         if activeTab == nil && config.string("startup-url").isEmpty { commandBar.show(newTab: true) }
+        if let b = unreadableStateBackup {
+            unreadableStateBackup = nil
+            showNotice("Could not read the saved session; a copy is at \(b.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
+        }
     }
 
     // MARK: Config
@@ -148,12 +160,17 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let activeName = initial ? state.activeSpace : activeSpace.spec.name
         let old = Dictionary(spaces.map { ($0.spec.name, $0) }, uniquingKeysWith: { a, _ in a })
         spaces = specs.map { spec in
-            if let s = old[spec.name] { s.spec = spec; return s }
+            if let s = old[spec.name] ?? removedSpaces.removeValue(forKey: spec.name) { s.spec = spec; return s }
             let s = Space(spec: spec)
             if !initial { restoreTabs(into: s) }
             return s
         }
-        // Tabs of a Space removed from the config are released; their saved state stays in state.json.
+        // A Space removed from the config (or renamed while typing) is unloaded, not dropped: its pages
+        // stop, and if it comes back this session its tabs, Today list and history come back with it.
+        for (name, s) in old where !spaces.contains(where: { $0 === s }) {
+            for t in s.allTabs { unload(t) }
+            removedSpaces[name] = s
+        }
         activeSpaceIndex = spaces.firstIndex { $0.spec.name == activeName } ?? 0
         if sidebar != nil { showActiveTab() }
     }
@@ -448,8 +465,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
         guard spaces.indices.contains(i), let from = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         from.pinned.removeAll { $0 === tab }; from.today.removeAll { $0 === tab }
         if from.activeTabID == tab.id { from.activeTabID = (from.pinned + from.today).last?.id }
-        // The page belongs to the old Space's cookie jar, so it reloads in the new one.
+        // The page belongs to the old Space's cookie jar, so it reloads in the new one (without the
+        // history saved at discard, which belongs to the old jar too).
         destroy(tab)
+        tab.savedInteraction = nil
         if tab.pinned { spaces[i].pinned.append(tab) } else { spaces[i].today.append(tab) }
         showActiveTab()
         scheduleSave()
@@ -457,8 +476,15 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     // MARK: Web views
 
+    private var dataStores: [UUID: WKWebsiteDataStore] = [:]
+
     private func dataStore(for space: Space) -> WKWebsiteDataStore {
-        separateCookies ? WKWebsiteDataStore(forIdentifier: space.spec.dataStoreID) : .default()
+        guard let id = separateCookies ? space.spec.dataStoreID : SpaceSpec.sharedStoreID else { return .default() }
+        // One instance per identifier, so tabs of a Space share one in-memory session.
+        if let s = dataStores[id] { return s }
+        let s = WKWebsiteDataStore(forIdentifier: id)
+        dataStores[id] = s
+        return s
     }
 
     private func load(_ tab: Tab, in space: Space) {
@@ -734,7 +760,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
             }
             var added = 0
             for (name, p) in plan.tabs {
-                guard let target = spaces.first(where: { $0.spec.name == name }) else { continue }
+                // A new Space may have come back with tabs from an earlier session (state.json or this
+                // session's removed Spaces): don't pin the same URL twice.
+                guard let target = spaces.first(where: { $0.spec.name == name }),
+                      !target.pinned.contains(where: { $0.pinnedURL == p.url }) else { continue }
                 let t = Tab(url: p.url, title: p.title, pinned: true)
                 t.folder = p.folder
                 target.pinned.append(t); added += 1
