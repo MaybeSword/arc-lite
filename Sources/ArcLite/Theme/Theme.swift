@@ -1,12 +1,7 @@
 import AppKit
+// Palette, PaletteExtractor and Contrast live in ArcLitePalette; re-exported so every ArcLite file sees them.
+@_exported import ArcLitePalette
 import QuickLookThumbnailing
-
-struct Palette: Equatable {
-    var dominant: NSColor
-    var accents: [NSColor]
-    /// Average relative luminance of the image, 0...1.
-    var luminance: CGFloat
-}
 
 /// The colors the UI draws with, after applying every priority rule (see docs/config.md).
 struct ResolvedTheme {
@@ -48,7 +43,7 @@ enum ThemeResolver {
 
         // Light/dark: forced > theme file > wallpaper > system.
         var dark = systemDark
-        if let wp { dark = wp.luminance < 0.18 }  // relative luminance of mid grey is ~0.21
+        if let wp { dark = wp.isDark }  // luminance below the WCAG black/white crossover (~0.179)
         if let m = file["wallpaper-theme-mode"], m == "light" || m == "dark" { dark = m == "dark" }
         switch config.string("wallpaper-theme-mode") {
         case "light": dark = false
@@ -86,32 +81,6 @@ enum ThemeResolver {
         }
         return ResolvedTheme(dark: dark, accent: accent, foreground: fg, secondaryForeground: secondary,
                              tint: tint, tintOpacity: tintOpacity, spaceColors: spaceColors, background: bg)
-    }
-}
-
-enum Contrast {
-    static func luminance(_ c: NSColor) -> CGFloat {
-        guard let s = c.usingColorSpace(.sRGB) else { return 0.5 }
-        func ch(_ v: CGFloat) -> CGFloat { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        return 0.2126 * ch(s.redComponent) + 0.7152 * ch(s.greenComponent) + 0.0722 * ch(s.blueComponent)
-    }
-
-    static func ratio(_ a: NSColor, _ b: NSColor) -> CGFloat {
-        let la = luminance(a), lb = luminance(b)
-        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
-    }
-
-    /// Moves `c` toward white or black until it reaches `target` contrast against `bg`.
-    static func ensure(_ c: NSColor, on bg: NSColor, ratio target: CGFloat) -> NSColor {
-        guard let c = c.usingColorSpace(.sRGB) else { return c }
-        if ratio(c, bg) >= target { return c }
-        let toward: NSColor = luminance(bg) > 0.5 ? .black : .white
-        var f: CGFloat = 0.05
-        while f <= 1 {
-            if let m = c.blended(withFraction: f, of: toward), ratio(m, bg) >= target { return m }
-            f += 0.05
-        }
-        return toward
     }
 }
 
@@ -177,61 +146,5 @@ final class WallpaperWatcher {
         QLThumbnailGenerator.shared.generateBestRepresentation(for: req) { rep, _ in
             DispatchQueue.main.async { completion(rep?.cgImage) }
         }
-    }
-}
-
-enum PaletteExtractor {
-    /// Downsamples to 48×48, buckets colors (4 bits per channel), then picks the dominant
-    /// bucket and the most distinct, most saturated other buckets as accents.
-    static func extract(_ image: CGImage, accents n: Int) -> Palette {
-        let w = 48, h = 48
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
-        px.withUnsafeMutableBytes { buf in
-            let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            ctx.interpolationQuality = .medium
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
-        struct Bucket { var r = 0.0, g = 0.0, b = 0.0, n = 0 }
-        var buckets: [Int: Bucket] = [:]
-        var lumSum: CGFloat = 0
-        for i in stride(from: 0, to: px.count, by: 4) {
-            let r = Int(px[i]), g = Int(px[i + 1]), b = Int(px[i + 2])
-            let k = (r >> 4) << 8 | (g >> 4) << 4 | (b >> 4)
-            var bk = buckets[k] ?? Bucket()
-            bk.r += Double(r); bk.g += Double(g); bk.b += Double(b); bk.n += 1
-            buckets[k] = bk
-            lumSum += Contrast.luminance(NSColor(srgbRed: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1))
-        }
-        let colors = buckets.values.map { b -> (NSColor, Int) in
-            (NSColor(srgbRed: b.r / Double(b.n) / 255, green: b.g / Double(b.n) / 255, blue: b.b / Double(b.n) / 255, alpha: 1), b.n)
-        }.sorted { $0.1 > $1.1 }
-        let dominant = colors.first?.0 ?? .gray
-
-        func hsb(_ c: NSColor) -> (CGFloat, CGFloat, CGFloat) { (c.hueComponent, c.saturationComponent, c.brightnessComponent) }
-        func hueDist(_ a: CGFloat, _ b: CGFloat) -> CGFloat { let d = abs(a - b); return min(d, 1 - d) }
-
-        // Score: population weighted by saturation, skip near-grey and near-black.
-        let candidates = colors.filter { let (_, s, v) = hsb($0.0); return s > 0.18 && v > 0.22 }
-            .map { c -> (NSColor, Double) in let (_, s, v) = hsb(c.0); return (c.0, Double(c.1) * Double(0.3 + s) * Double(0.5 + v)) }
-            .sorted { $0.1 > $1.1 }
-        var picked: [NSColor] = []
-        for (c, _) in candidates where picked.count < n {
-            let tooClose = (picked + [dominant]).contains { p in
-                hueDist(p.hueComponent, c.hueComponent) < 0.06 && abs(p.brightnessComponent - c.brightnessComponent) < 0.2
-            }
-            if !tooClose { picked.append(c) }
-        }
-        // Not enough distinct colors (e.g. a monochrome wallpaper): derive them by rotating the hue.
-        var rot: CGFloat = 0.12
-        let seed = picked.first ?? dominant
-        while picked.count < n {
-            let (hh, s, v) = hsb(seed)
-            picked.append(NSColor(hue: (hh + rot).truncatingRemainder(dividingBy: 1), saturation: max(s, 0.45), brightness: max(v, 0.6), alpha: 1)
-                .usingColorSpace(.sRGB)!)
-            rot += 0.12
-        }
-        return Palette(dominant: dominant, accents: picked, luminance: lumSum / CGFloat(w * h))
     }
 }

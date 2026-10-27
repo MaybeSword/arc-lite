@@ -9,18 +9,28 @@ let package = Package(
             name: "ArcLiteImport",
             path: "Sources/ArcLiteImport"
         ),
+        .target(
+            name: "ArcLitePalette",
+            path: "Sources/ArcLitePalette"
+        ),
         .executableTarget(
             name: "ArcLite",
-            dependencies: ["ArcLiteImport"],
+            dependencies: ["ArcLiteImport", "ArcLitePalette"],
             path: "Sources/ArcLite",
             linkerSettings: [
                 .linkedFramework("WebKit"),
                 .linkedFramework("QuickLookThumbnailing"),
             ]
         ),
+        // Synthetic wallpapers shared by both test targets.
+        .target(
+            name: "PaletteTestSupport",
+            dependencies: ["ArcLitePalette"],
+            path: "Tests/PaletteTestSupport"
+        ),
         .testTarget(
             name: "ArcLiteTests",
-            dependencies: ["ArcLite"],
+            dependencies: ["ArcLite", "PaletteTestSupport"],
             path: "Tests/ArcLiteTests"
         ),
         .testTarget(
@@ -28,6 +38,11 @@ let package = Package(
             dependencies: ["ArcLiteImport"],
             path: "Tests/ArcLiteImportTests",
             resources: [.copy("Fixtures")]
+        ),
+        .testTarget(
+            name: "ArcLitePaletteTests",
+            dependencies: ["ArcLitePalette", "PaletteTestSupport"],
+            path: "Tests/ArcLitePaletteTests"
         ),
     ]
 )
