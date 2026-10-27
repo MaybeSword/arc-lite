@@ -33,6 +33,8 @@ final class Tab {
     var pinned: Bool
     /// Where a pinned tab returns when it is closed (Arc behavior).
     var pinnedURL: URL?
+    /// Pinned folder this tab sits in (nested folders are named "Outer / Inner").
+    var folder: String?
     var webView: WKWebView?
     var lastActive: Date
     var frozen = false
@@ -67,7 +69,7 @@ final class Space {
 
 /// What is saved between launches (~/Library/Application Support/ArcLite/state.json).
 struct SavedState: Codable {
-    struct SavedTab: Codable { var url: String; var title: String; var pinnedURL: String?; var lastActive: Date? }
+    struct SavedTab: Codable { var url: String; var title: String; var pinnedURL: String?; var lastActive: Date?; var folder: String? }
     struct SavedSpace: Codable { var pinned: [SavedTab]; var today: [SavedTab]; var activeIndex: Int? }
     var spaces: [String: SavedSpace] = [:]
     var activeSpace: String?
