@@ -146,6 +146,7 @@ final class ThemeResolverTests: XCTestCase {
             let best = Contrast.maxAchievableRatio(on: t.background)
             let want = min(CGFloat(target), best)
             XCTAssertGreaterThanOrEqual(Contrast.ratio(t.foreground, t.background), want - 1e-9, "case \(i)")
+            XCTAssertGreaterThanOrEqual(Contrast.ratio(t.secondaryForeground, t.background), want - 1e-9, "secondary, case \(i)")
             XCTAssertGreaterThanOrEqual(Contrast.ratio(t.accent, t.background), min(want, 3) - 1e-9, "case \(i)")
         }
     }
@@ -159,6 +160,7 @@ final class ThemeResolverTests: XCTestCase {
             let t = ThemeResolver.resolve(config: cfg, palette: p, spaces: [], systemDark: false)
             let ratio = Contrast.ratio(t.foreground, t.background)
             XCTAssertGreaterThanOrEqual(ratio, 4.5, wp.name)
+            XCTAssertGreaterThanOrEqual(Contrast.ratio(t.secondaryForeground, t.background), 4.5, "secondary " + wp.name)
             XCTAssertEqual(t.dark, wp.expectDark, wp.name)
             rows.append(String(format: "| %@ | %@ | %@ | %.3f | %@ | %@ | %@ | %.2f |", wp.name, hex(p.dominant),
                                p.accents.map(hex).joined(separator: " "), p.luminance, t.dark ? "dark" : "light",

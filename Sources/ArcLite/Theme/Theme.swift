@@ -2,6 +2,7 @@ import AppKit
 // Palette, PaletteExtractor and Contrast live in ArcLitePalette; re-exported so every ArcLite file sees them.
 @_exported import ArcLitePalette
 import QuickLookThumbnailing
+import UniformTypeIdentifiers
 
 /// The colors the UI draws with, after applying every priority rule (see docs/config.md).
 struct ResolvedTheme {
@@ -70,8 +71,10 @@ enum ThemeResolver {
 
         let fgWanted = pick("foreground-color", wallpaper: nil, system: dark ? .white : NSColor(white: 0.08, alpha: 1))!
         let fg = Contrast.ensure(fgWanted, on: bg, ratio: minContrast)
+        // Secondary text (section labels, sleeping tabs, placeholders) is still text: it is faded toward the
+        // background but never below min-text-contrast. With a high target it may equal the foreground.
         let secondary = Contrast.ensure(fgWanted.withAlphaComponent(1).blended(withFraction: 0.35, of: bg) ?? fgWanted,
-                                        on: bg, ratio: max(3, minContrast * 0.7))
+                                        on: bg, ratio: minContrast)
         let accent = Contrast.ensure(accentRaw, on: bg, ratio: min(minContrast, 3))
 
         let accents = (wp?.accents ?? []) + [accentRaw]
@@ -89,16 +92,24 @@ final class WallpaperWatcher {
     private var timer: Timer?
     private var lastKey = ""
     private var colorsWanted = 3
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     var onPalette: ((Palette) -> Void)?
     private(set) var palette: Palette?
     weak var window: NSWindow?
 
     init() {
-        let nc = NSWorkspace.shared.notificationCenter
-        nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.check() }
-        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.check() }
+        let ws = NSWorkspace.shared.notificationCenter
+        observers.append((ws, ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.check() }))
+        let nc = NotificationCenter.default
+        observers.append((nc, nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.check() }))
         // Posted by System Settings on some macOS versions when the wallpaper changes.
-        DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.desktop"), object: nil, queue: .main) { [weak self] _ in self?.check() }
+        let dc = DistributedNotificationCenter.default()
+        observers.append((dc, dc.addObserver(forName: NSNotification.Name("com.apple.desktop"), object: nil, queue: .main) { [weak self] _ in self?.check() }))
+    }
+
+    deinit {
+        timer?.invalidate()
+        for (center, token) in observers { center.removeObserver(token) }
     }
 
     func configure(interval: TimeInterval, colors: Int, enabled: Bool) {
@@ -116,6 +127,12 @@ final class WallpaperWatcher {
     func check() {
         let screen = window?.screen ?? NSScreen.main
         guard let screen, let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return }
+        check(url: url)
+    }
+
+    /// Extracts a palette from `url` unless it is the same file (path, modification date, color count) as last time.
+    /// A file that cannot be read is logged once and not retried until it changes.
+    func check(url: URL) {
         let mod = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         let key = "\(url.path)|\(mod)|\(colorsWanted)"
         guard key != lastKey else { return }
@@ -135,16 +152,51 @@ final class WallpaperWatcher {
         }
     }
 
-    /// Loads still images directly; anything else (HEIC dynamic, Aerial videos, bundles) through Quick Look.
-    private static func loadImage(_ url: URL, completion: @escaping (CGImage?) -> Void) {
-        if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+    /// The image file to read for a desktop picture URL, or nil if there is none.
+    ///
+    /// - A directory (the "rotate through a folder" setting reports the folder): its first image by name.
+    ///   Which picture is on screen right now is not public, so this is an approximation.
+    /// - A `.madesktop` file (a plist naming a downloadable dynamic wallpaper): its `thumbnailPath`.
+    /// - A missing file: nil.
+    static func imageFile(for url: URL) -> URL? {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return nil }
+        if isDir.boolValue {
+            let items = (try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.contentTypeKey, .isRegularFileKey],
+                                                     options: [.skipsHiddenFiles])) ?? []
+            return items
+                .filter { u in
+                    let v = try? u.resourceValues(forKeys: [.contentTypeKey, .isRegularFileKey])
+                    return v?.isRegularFile == true && (v?.contentType?.conforms(to: .image) ?? false)
+                }
+                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+                .first
+        }
+        if url.pathExtension.lowercased() == "madesktop" {
+            guard let data = try? Data(contentsOf: url),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let thumb = plist["thumbnailPath"] as? String, fm.fileExists(atPath: thumb) else { return nil }
+            return URL(fileURLWithPath: thumb)
+        }
+        return url
+    }
+
+    /// Loads still images directly; anything else (Aerial videos, other formats) through Quick Look.
+    /// Only real thumbnails are used: a Quick Look file-type icon (what a folder, a missing file or an
+    /// unknown format produces) says nothing about the desktop and would give a wrong palette.
+    /// `completion` runs once, on the main queue.
+    static func loadImage(_ url: URL, completion: @escaping (CGImage?) -> Void) {
+        guard let file = imageFile(for: url) else { DispatchQueue.main.async { completion(nil) }; return }
+        if let src = CGImageSourceCreateWithURL(file as CFURL, nil),
            let img = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                                                kCGImageSourceThumbnailMaxPixelSize: 256] as CFDictionary) {
-            completion(img); return
+            DispatchQueue.main.async { completion(img) }; return
         }
-        let req = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 256, height: 256), scale: 1, representationTypes: .all)
+        let req = QLThumbnailGenerator.Request(fileAt: file, size: CGSize(width: 256, height: 256), scale: 1, representationTypes: .thumbnail)
         QLThumbnailGenerator.shared.generateBestRepresentation(for: req) { rep, _ in
-            DispatchQueue.main.async { completion(rep?.cgImage) }
+            let img = rep?.type == .thumbnail ? rep?.cgImage : nil
+            DispatchQueue.main.async { completion(img) }
         }
     }
 }
