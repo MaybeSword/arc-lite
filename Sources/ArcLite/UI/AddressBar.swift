@@ -1,0 +1,150 @@
+import AppKit
+
+/// Safari style address field: a glass capsule with a lock or site icon and the host name.
+/// Shows the full URL while editing.
+final class AddressBar: NSView, NSTextFieldDelegate {
+    let field = NSTextField()
+    private let surface = GlassSurface()
+    private let icon = NSImageView()
+    private var style = UIStyle.current
+    private var theme: ResolvedTheme?
+    private var hovering = false { didSet { updateFill() } }
+    var onSubmit: ((String) -> Void)?
+    var onEndEditing: (() -> Void)?
+    private var url: URL?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        surface.autoresizingMask = [.width, .height]
+        addSubview(surface)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.placeholderString = "Search or enter website name"
+        field.delegate = self
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.cell?.lineBreakMode = .byTruncatingTail
+        field.target = self
+        field.action = #selector(submitted)
+        icon.imageScaling = .scaleProportionallyDown
+        for v in [icon, field] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; surface.content.addSubview(v) }
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var built = false
+    private func buildConstraints() {
+        guard !built else { return }
+        built = true
+        let pad = style.addressStyle == .plain ? 2 : (style.controlHeight * 0.36).rounded()
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: surface.content.leadingAnchor, constant: pad),
+            icon.centerYAnchor.constraint(equalTo: surface.content.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: style.iconSize - 2),
+            icon.heightAnchor.constraint(equalToConstant: style.iconSize - 2),
+            field.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: (pad * 0.6).rounded()),
+            field.trailingAnchor.constraint(equalTo: surface.content.trailingAnchor, constant: -pad),
+            field.centerYAnchor.constraint(equalTo: surface.content.centerYAnchor),
+        ])
+    }
+
+    var isEditing: Bool { field.currentEditor() != nil }
+
+    func apply(style: UIStyle, theme: ResolvedTheme) {
+        self.style = style
+        self.theme = theme
+        buildConstraints()
+        field.font = style.font
+        field.textColor = theme.foreground
+        field.placeholderAttributedString = NSAttributedString(string: "Search or enter website name",
+                                                               attributes: [.foregroundColor: theme.secondaryForeground, .font: style.font])
+        icon.contentTintColor = theme.secondaryForeground
+        updateFill()
+        updateIcon()
+    }
+
+    private func updateFill() {
+        guard let theme else { return }
+        let fg = theme.foreground
+        let editing = isEditing
+        // Focus ring in the theme accent while editing, like Safari's address field.
+        wantsLayer = true
+        layer?.cornerRadius = style.addressRadius
+        layer?.cornerCurve = .continuous
+        layer?.borderColor = theme.accent.withAlphaComponent(0.55).cgColor
+        let ring: CGFloat = editing && style.addressStyle != .plain ? 2.5 : 0
+        style.animate { [weak self] in self?.layer?.borderWidth = ring }
+        switch style.addressStyle {
+        case .plain:
+            surface.configure(style: style, radius: 0, material: .sidebar, fill: .clear)
+        case .capsule, .rounded:
+            if style.liquid {
+                surface.configure(style: style, radius: style.addressRadius, material: .sidebar, interactive: true)
+            } else {
+                let a: CGFloat = editing ? (theme.dark ? 0.16 : 0.10) : hovering ? (theme.dark ? 0.13 : 0.08) : (theme.dark ? 0.10 : 0.06)
+                surface.configure(style: style, radius: style.addressRadius, material: .sidebar, fill: fg.withAlphaComponent(a))
+            }
+        }
+    }
+
+    private func updateIcon() {
+        let name: String
+        if isEditing || url == nil { name = "magnifyingglass" }
+        else if url?.scheme == "https" { name = "lock.fill" }
+        else if url?.isFileURL == true { name = "doc" }
+        else { name = "exclamationmark.lock" }
+        icon.image = NSImage(systemSymbolName: name, accessibilityDescription: name == "lock.fill" ? "Secure connection" : nil)?
+            .withSymbolConfiguration(.init(pointSize: style.font.pointSize - 2, weight: .semibold))
+        icon.toolTip = name == "lock.fill" ? "Secure connection" : name == "exclamationmark.lock" ? "Not secure" : nil
+    }
+
+    /// Shows `url` when not editing: the host only (like Safari) unless address-bar-full-url is on.
+    func show(url: URL?) {
+        self.url = url
+        guard !isEditing else { return }
+        if let u = url {
+            if style.fullURL { field.stringValue = u.absoluteString }
+            else { field.stringValue = u.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? u.absoluteString }
+        } else {
+            field.stringValue = ""
+        }
+        field.alignment = .left
+        updateIcon()
+    }
+
+    func focus() {
+        field.stringValue = url?.absoluteString ?? ""
+        window?.makeFirstResponder(field)
+        field.currentEditor()?.selectAll(nil)
+        updateIcon(); updateFill()
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseDown(with event: NSEvent) { if !isEditing { focus() } }
+
+    func controlTextDidBeginEditing(_ obj: Notification) { updateIcon(); updateFill() }
+    func controlTextDidEndEditing(_ obj: Notification) {
+        onEndEditing?()
+        updateFill()
+        show(url: url)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if sel == #selector(NSResponder.cancelOperation(_:)) {
+            window?.makeFirstResponder(nil)
+            onEndEditing?()
+            return true
+        }
+        return false
+    }
+
+    @objc private func submitted() {
+        let text = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        onSubmit?(text)
+    }
+}
