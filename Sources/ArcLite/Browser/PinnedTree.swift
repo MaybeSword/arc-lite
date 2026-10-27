@@ -131,7 +131,6 @@ extension Space {
             case .folder: target.items.insert(item, at: min(max(0, index), target.items.count))
             }
         }
-        if activeTabID == nil, case .tab(let t) = item { activeTabID = t.id }
         return true
     }
 

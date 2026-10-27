@@ -142,13 +142,18 @@ enum ConfigParser {
     static func report(_ diags: [Diagnostic], files: [URL]) -> [Diagnostic] {
         var rank: [String: Int] = [:]
         for (i, f) in files.enumerated() where rank[f.standardizedFileURL.path] == nil { rank[f.standardizedFileURL.path] = i }
-        let sorted = diags.enumerated().sorted { a, b in
-            let ra = a.element.file.flatMap { rank[$0.standardizedFileURL.path] } ?? Int.max
-            let rb = b.element.file.flatMap { rank[$0.standardizedFileURL.path] } ?? Int.max
-            if ra != rb { return ra < rb }
-            if a.element.line != b.element.line { return a.element.line < b.element.line }
-            return a.offset < b.offset
-        }.map(\.element)
+        // Each file's rank is looked up once per file, not once per comparison.
+        var fileRank: [URL: Int] = [:]
+        let keyed = diags.enumerated().map { i, d -> (rank: Int, line: Int, i: Int, d: Diagnostic) in
+            let r = d.file.map { f in
+                if let r = fileRank[f] { return r }
+                let r = rank[f.standardizedFileURL.path] ?? Int.max
+                fileRank[f] = r
+                return r
+            } ?? Int.max
+            return (r, d.line, i, d)
+        }
+        let sorted = keyed.sorted { ($0.rank, $0.line, $0.i) < ($1.rank, $1.line, $1.i) }.map(\.d)
         guard sorted.count > maxDiagnostics else { return sorted }
         return Array(sorted.prefix(maxDiagnostics))
             + [Diagnostic(file: files.first, line: 0, message: "\(sorted.count - maxDiagnostics) more problem(s) not shown")]

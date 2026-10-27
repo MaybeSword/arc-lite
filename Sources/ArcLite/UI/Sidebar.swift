@@ -21,7 +21,6 @@ final class SidebarView: NSView {
     private var navGroup: ToolbarGroup!
     private var rows: [UUID: TabRow] = [:]
     private var folderRows: [UUID: FolderRow] = [:]
-    private var listIdentity: [ObjectIdentifier] = []
     private var style = UIStyle.current
     /// The "Pinned" label and the "New Tab" row, which are also drop targets.
     private var pinnedHeader: NSView?
@@ -201,18 +200,18 @@ final class SidebarView: NSView {
         views.append(newTab)
         views += space.today.reversed().map { row($0, depth: 0) }
 
-        // Swap the stack contents only when the set or order of rows changed; the small
-        // decoration rows are rebuilt with them so their colors follow the theme.
-        let identity = views.compactMap { $0 is TabRow || $0 is FolderRow ? ObjectIdentifier($0) : nil } + [ObjectIdentifier(space)]
-        list.arrangedSubviews.filter { !($0 is TabRow || $0 is FolderRow) }.forEach { $0.removeFromSuperview() }
-        if identity != listIdentity { list.arrangedSubviews.forEach { $0.removeFromSuperview() } }
+        // Tab and folder rows are reused; the small decoration rows are rebuilt so their colors follow the theme.
+        // Rows that stay keep their place in the stack, so a folder being renamed keeps its editor
+        // when another tab opens or closes.
+        let keep = Set(views.map(ObjectIdentifier.init))
+        list.arrangedSubviews.filter { !($0 is TabRow || $0 is FolderRow) || !keep.contains(ObjectIdentifier($0)) }
+            .forEach { $0.removeFromSuperview() }
         for (i, v) in views.enumerated() {
             if v.superview === list, list.arrangedSubviews.firstIndex(of: v) == i { continue }
             v.removeFromSuperview()
             list.insertArrangedSubview(v, at: min(i, list.arrangedSubviews.count))
             v.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
         }
-        listIdentity = identity
 
         switcher.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, s) in browser.spaces.enumerated() {
@@ -309,7 +308,19 @@ final class SidebarView: NSView {
         info.draggingPasteboard.string(forType: .sidebarItem).flatMap(UUID.init(uuidString:))
     }
 
+    /// Drops land in the tab list only; the toolbar, address field and Space buttons above and below
+    /// it are not places in the list.
+    private func overList(_ info: NSDraggingInfo) -> Bool {
+        scroll.frame.contains(convert(info.draggingLocation, from: nil))
+    }
+
     private func updateDrop(_ info: NSDraggingInfo) -> NSDragOperation {
+        guard overList(info) else {
+            dropLine.isHidden = true
+            dropFolder?.dropHighlight = false
+            dropFolder = nil
+            return []
+        }
         if !dragActive { dragActive = true; rebuild(); layoutSubtreeIfNeeded() }
         autoscroll(info)
         let p = list.convert(info.draggingLocation, from: nil)
@@ -356,7 +367,7 @@ final class SidebarView: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let p = list.convert(sender.draggingLocation, from: nil)
         let item = draggedItem(sender)
-        guard let target = dropTarget(at: p, item: item) else { endDrag(); return false }
+        guard overList(sender), let target = dropTarget(at: p, item: item) else { endDrag(); return false }
         let space = self.space
         endDrag()
         if let item {

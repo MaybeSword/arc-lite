@@ -88,7 +88,24 @@ struct SavedState: Codable {
     struct SavedTab: Codable, Equatable { var url: String; var title: String; var pinnedURL: String?; var lastActive: Date?; var folder: String? }
     /// `pinned` is flat with "Outer / Inner" folder names, so older builds can still read the file;
     /// `pinnedTree` keeps the real folder tree, empty and collapsed folders included.
-    struct SavedSpace: Codable { var pinned: [SavedTab]; var today: [SavedTab]; var activeIndex: Int?; var pinnedTree: [SavedNode]? = nil }
+    struct SavedSpace: Codable {
+        var pinned: [SavedTab]
+        var today: [SavedTab]
+        var activeIndex: Int?
+        var pinnedTree: [SavedNode]? = nil
+
+        init(pinned: [SavedTab], today: [SavedTab], activeIndex: Int?, pinnedTree: [SavedNode]? = nil) {
+            self.pinned = pinned; self.today = today; self.activeIndex = activeIndex; self.pinnedTree = pinnedTree
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            pinned = try c.decodeIfPresent([SavedTab].self, forKey: .pinned) ?? []
+            today = try c.decodeIfPresent([SavedTab].self, forKey: .today) ?? []
+            activeIndex = try c.decodeIfPresent(Int.self, forKey: .activeIndex)
+            pinnedTree = try c.decodeIfPresent([SavedNode].self, forKey: .pinnedTree)
+        }
+    }
     var spaces: [String: SavedSpace] = [:]
     var activeSpace: String?
     /// Spaces created by Arc import (config spaces always come first).
@@ -98,6 +115,17 @@ struct SavedState: Codable {
     var saveBlocked = false
 
     private enum CodingKeys: String, CodingKey { case spaces, activeSpace, extraSpaces }
+
+    init() {}
+
+    /// Missing keys get their defaults, so a hand-edited or older file still loads instead of being
+    /// set aside as unreadable.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        spaces = try c.decodeIfPresent([String: SavedSpace].self, forKey: .spaces) ?? [:]
+        activeSpace = try c.decodeIfPresent(String.self, forKey: .activeSpace)
+        extraSpaces = try c.decodeIfPresent([SpaceSpec].self, forKey: .extraSpaces) ?? []
+    }
 
     /// Where the session, history and archive live. With --config, beside that config, so test runs
     /// never touch the real ones.

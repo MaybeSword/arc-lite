@@ -74,6 +74,17 @@ final class SavedStateTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), original, "the unreadable session is left as it was")
     }
 
+    func testMissingKeysLoadWithDefaults() throws {
+        let file = dir.appendingPathComponent("state.json")
+        try Data(#"{"spaces": {"Home": {"today": [{"url": "https://a.example/", "title": "A"}]}}, "activeSpace": "Home"}"#.utf8).write(to: file)
+        let (s, backup) = SavedState.load(from: file)
+        XCTAssertNil(backup, "not treated as unreadable")
+        XCTAssertEqual(s.activeSpace, "Home")
+        XCTAssertEqual(s.spaces["Home"]?.today.count, 1)
+        XCTAssertEqual(s.spaces["Home"]?.pinned.count, 0)
+        XCTAssertTrue(s.extraSpaces.isEmpty)
+    }
+
     func testSaveBlockedIsNotWritten() throws {
         let file = dir.appendingPathComponent("state.json")
         var s = SavedState(); s.activeSpace = "A"
