@@ -68,7 +68,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `theme` | string | `wallpaper` | wallpaper = colors from the desktop picture, none = system colors, anything else = a file in ~/.config/arclite/themes/. |
+| `theme` | string | `wallpaper` | wallpaper: colors from the desktop picture. none: system colors. Anything else: a file in ~/.config/arclite/themes/. |
 | `wallpaper-theme-mode` | auto \| light \| dark | `auto` | Light or dark UI. auto picks from the wallpaper brightness (or the system setting when theme = none). |
 | `wallpaper-palette-colors` | integer 1...4 | `3` | Number of accent colors taken from the wallpaper (besides the dominant color). |
 | `wallpaper-poll-interval` | duration (e.g. 90s, 15m, 1h) | `5s` | How often to check whether the wallpaper changed. 0 checks only on Space and screen changes. Minimum 1s. |
@@ -83,7 +83,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `window-glass-style` | liquid \| classic | `liquid` | liquid = macOS 26 Liquid Glass for the window and its controls; classic = NSVisualEffectView frosted glass. liquid falls back to classic before macOS 26. |
+| `window-glass-style` | liquid \| classic | `liquid` | liquid: macOS 26 Liquid Glass for the window and its controls. classic: NSVisualEffectView frosted glass. liquid falls back to classic before macOS 26. |
 | `window-glass-material` | sidebar \| hudWindow \| underWindowBackground \| windowBackground \| contentBackground \| headerView \| menu \| popover \| titlebar \| sheet \| fullScreenUI \| toolTip \| selection | `sidebar` | NSVisualEffectView material behind the sidebar and window. |
 | `window-glass-opacity` | number 0...1 | `1.0` | Opacity of the glass. Lower values show more of the desktop. |
 | `window-glass-blur` | integer 0...100 | `0` | Extra background blur radius for the see-through part (used when window-glass-opacity < 1). 0 = off. |
@@ -96,7 +96,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `window-titlebar` | unified \| compact | `unified` | unified = tall title bar like Safari and Finder, the window buttons line up with the sidebar buttons; compact = short title bar. |
+| `window-titlebar` | unified \| compact | `unified` | unified: tall title bar like Safari and Finder, the window buttons line up with the sidebar buttons. compact: short title bar. |
 | `animation-duration` | number 0...1 | `0.2` | Length of interface animations in seconds (hover, sidebar, command bar, notices). 0 turns them off. |
 | `command-bar-width` | integer 360...1200 | `680` | Width of the command bar, which opens Spotlight style near the top of the window. |
 | `command-bar-max-results` | integer 1...30 | `8` | Most rows the command bar lists at once. |
@@ -105,7 +105,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `sidebar-tab-style` | card \| list | `card` | card = the selected tab is a raised card, like Safari and Arc; list = a flat rounded highlight, like the Finder sidebar. |
+| `sidebar-tab-style` | card \| list | `card` | card: the selected tab is a raised card, like Safari and Arc. list: a flat rounded highlight, like the Finder sidebar. |
 | `address-bar-style` | capsule \| rounded \| plain | `capsule` | Shape of the address field: capsule (macOS 26), rounded rectangle, or plain text without a background. |
 | `address-bar-full-url` | bool | `false` | Show the full address instead of only the site name, like Safari's Show full website address. |
 | `sidebar-width` | integer 160...600 | `260` | Sidebar width in points. |

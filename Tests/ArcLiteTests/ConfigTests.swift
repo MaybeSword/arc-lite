@@ -229,4 +229,15 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(Config.defaults.double("zoom-max"), 3)
         XCTAssertEqual(Config.defaults.int("sidebar-auto-hide-trigger-width"), 6)
     }
+
+    func testDefaultFileCommentsNeverLookLikeSettings() {
+        // Someone uncommenting every "# x = y" line must not get unknown keys from description text.
+        for line in Config.defaultFileText().components(separatedBy: "\n") where line.hasPrefix("# ") {
+            let body = line.dropFirst(2)
+            guard let eq = body.firstIndex(of: "="), !body.hasPrefix("Type:") else { continue }
+            let key = body[..<eq].trimmingCharacters(in: .whitespaces)
+            if key.contains(" ") || key.contains("\"") { continue }
+            XCTAssertNotNil(Schema.byKey[key], "comment line reads like a setting: \(line)")
+        }
+    }
 }

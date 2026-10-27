@@ -116,7 +116,7 @@ enum Schema {
 
         // Theme
         OptionDef(key: "theme", kind: .string, defaults: ["wallpaper"],
-                  description: "wallpaper = colors from the desktop picture, none = system colors, anything else = a file in ~/.config/arclite/themes/.",
+                  description: "wallpaper: colors from the desktop picture. none: system colors. Anything else: a file in ~/.config/arclite/themes/.",
                   category: "Theme"),
         OptionDef(key: "wallpaper-theme-mode", kind: .choice(["auto", "light", "dark"]), defaults: ["auto"],
                   description: "Light or dark UI. auto picks from the wallpaper brightness (or the system setting when theme = none).",
@@ -148,7 +148,7 @@ enum Schema {
 
         // Glass
         OptionDef(key: "window-glass-style", kind: .choice(["liquid", "classic"]), defaults: ["liquid"],
-                  description: "liquid = macOS 26 Liquid Glass for the window and its controls; classic = NSVisualEffectView frosted glass. liquid falls back to classic before macOS 26.",
+                  description: "liquid: macOS 26 Liquid Glass for the window and its controls. classic: NSVisualEffectView frosted glass. liquid falls back to classic before macOS 26.",
                   category: "Glass"),
         OptionDef(key: "window-glass-material", kind: .choice(materials), defaults: ["sidebar"],
                   description: "NSVisualEffectView material behind the sidebar and window.",
@@ -174,7 +174,7 @@ enum Schema {
 
         // Window
         OptionDef(key: "window-titlebar", kind: .choice(["unified", "compact"]), defaults: ["unified"],
-                  description: "unified = tall title bar like Safari and Finder, the window buttons line up with the sidebar buttons; compact = short title bar.",
+                  description: "unified: tall title bar like Safari and Finder, the window buttons line up with the sidebar buttons. compact: short title bar.",
                   category: "Window"),
         OptionDef(key: "animation-duration", kind: .double(0...1), defaults: ["0.2"],
                   description: "Length of interface animations in seconds (hover, sidebar, command bar, notices). 0 turns them off.",
@@ -188,7 +188,7 @@ enum Schema {
 
         // Sidebar
         OptionDef(key: "sidebar-tab-style", kind: .choice(["card", "list"]), defaults: ["card"],
-                  description: "card = the selected tab is a raised card, like Safari and Arc; list = a flat rounded highlight, like the Finder sidebar.",
+                  description: "card: the selected tab is a raised card, like Safari and Arc. list: a flat rounded highlight, like the Finder sidebar.",
                   category: "Sidebar"),
         OptionDef(key: "address-bar-style", kind: .choice(["capsule", "rounded", "plain"]), defaults: ["capsule"],
                   description: "Shape of the address field: capsule (macOS 26), rounded rectangle, or plain text without a background.",
