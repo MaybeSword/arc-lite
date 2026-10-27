@@ -48,6 +48,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
         (state, unreadableStateBackup) = SavedState.load(from: SavedState.url)
         super.init()
 
+        // This controller owns the window. AppKit's default for code-made windows releases them on
+        // close, which leaves `window` dangling and crashes on the next use (Dock reopen, a config reload).
+        window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isOpaque = false
