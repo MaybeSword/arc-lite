@@ -9,7 +9,8 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         let run: () -> Void
     }
 
-    unowned let browser: BrowserController
+    unowned let host: BrowserWindow
+    var browser: BrowserController { host.browser }
     /// Carries the shadow; `surface` clips to the rounded shape.
     private let panel = NSView()
     private let surface = GlassSurface()
@@ -28,8 +29,8 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     private var lastFind = ""
     private var style = UIStyle.current
 
-    init(browser: BrowserController) {
-        self.browser = browser
+    init(host: BrowserWindow) {
+        self.host = host
         super.init(frame: .zero)
         panel.wantsLayer = true
         panel.shadow = NSShadow()
@@ -122,7 +123,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
 
     func hide() {
         guard !isHidden else { return }
-        window?.makeFirstResponder(browser.activeTab?.webView)
+        window?.makeFirstResponder(host.activeTab?.webView)
         let gen = generation
         style.animate({ [self] in panel.animator().alphaValue = 0 }) { [weak self] in
             guard let self, self.generation == gen else { return }

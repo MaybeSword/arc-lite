@@ -124,13 +124,33 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `tab-freeze-timeout` | duration (e.g. 90s, 15m, 1h) | `15m` | Background tabs unused this long are frozen (media paused, timers throttled). 0 = never. |
 | `tab-discard-timeout` | duration (e.g. 90s, 15m, 1h) | `60m` | Background tabs unused this long are unloaded from memory and reload when selected. 0 = never. |
 | `tab-freeze-exclude` | string | *(unset)* | Domain never frozen or discarded (subdomains included). *Repeatable.* |
-| `tab-archive-timeout` | duration (e.g. 90s, 15m, 1h) | `12h` | Today (unpinned) tabs unused this long are closed, like Arc. 0 = never. |
+| `tab-archive-timeout` | duration (e.g. 90s, 15m, 1h) | `12h` | Today (unpinned) tabs unused this long are closed and moved to the archive, like Arc. 0 = never. |
 | `closed-tab-history` | integer 0...1000 | `100` | How many closed tabs reopen-closed-tab remembers. 0 turns it off. |
+| `peek` | pinned \| shift-click \| off | `pinned` | Peek opens a link in a floating card over the page. pinned: links from a pinned tab to another site, and shift-click. shift-click: only shift-click. off: never. |
 | `tab-lazy-restore` | bool | `true` | Restored tabs load only when first selected. |
 | `tab-lifecycle-interval` | duration (e.g. 90s, 15m, 1h) | `30s` | How often background tabs are checked for freezing, discarding and archiving. Minimum 1s. |
 | `tab-discard-on-memory-pressure` | bool | `true` | When macOS reports memory pressure, unload least recently used background tabs. |
 | `tab-memory-pressure-keep` | integer 0...100 | `2` | Background tabs kept loaded on a memory pressure warning (most recently used). Critical pressure keeps none. |
 | `tab-discard-keep-history` | bool | `true` | Discarded tabs remember back/forward history and scroll position and restore them when reloaded. |
+
+### History
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `history` | bool | `true` | Remember visited pages, per Space, so the command bar can find them. Saved in history.json beside state.json. |
+| `history-max-entries` | integer 0...200000 | `10000` | Most pages history keeps (the least recently visited go first). 0 keeps none. |
+| `archive-keep` | duration (e.g. 90s, 15m, 1h) | `30d` | How long closed and auto-archived Today tabs stay in the archive. 0 = forever. |
+| `archive-max-entries` | integer 0...50000 | `2000` | Most tabs the archive keeps. 0 turns the archive off. |
+| `command-bar-history-results` | integer 0...30 | `4` | Most history and archive rows the command bar mixes in while you type. "history:" or "archive:" in front of the query lists only those. |
+
+### Privacy
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `content-blocking` | bool | `false` | Block ads and trackers with the content-blocker-list filter lists (WebKit content rules). Lists given as URLs are downloaded only while this is on. |
+| `content-blocker-list` | string | `https://easylist.to/easylist/easylist.txt`<br>`https://easylist.to/easylist/easyprivacy.txt` | Adblock Plus style filter list: an https URL or a file path (relative to the config folder). Any value replaces the defaults. *Repeatable.* |
+| `content-blocker-allow` | string | *(unset)* | Site where nothing is blocked (subdomains included), e.g. example.com. *Repeatable.* |
+| `content-blocker-update-interval` | duration (e.g. 90s, 15m, 1h) | `4d` | How often downloaded filter lists are fetched again. 0 downloads once and keeps that copy. |
 
 ### Spaces
 
@@ -143,7 +163,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `keybind` | mods+key=action | `cmd+t=new-tab`<br>`cmd+w=close-tab`<br>`cmd+shift+t=reopen-closed-tab`<br>`cmd+r=reload`<br>`cmd+shift+r=hard-reload`<br>`cmd+[=back`<br>`cmd+]=forward`<br>`cmd+l=focus-address`<br>`cmd+k=command-bar`<br>`cmd+s=toggle-sidebar`<br>`ctrl+tab=next-tab`<br>`ctrl+shift+tab=previous-tab`<br>`cmd+alt+right=next-space`<br>`cmd+alt+left=previous-space`<br>`ctrl+1=goto-space:1`<br>`ctrl+2=goto-space:2`<br>`ctrl+3=goto-space:3`<br>`ctrl+4=goto-space:4`<br>`ctrl+5=goto-space:5`<br>`cmd+d=pin-tab`<br>`cmd+shift+comma=reload-config`<br>`cmd+comma=open-config`<br>`cmd+equal=zoom-in`<br>`cmd+minus=zoom-out`<br>`cmd+0=zoom-reset`<br>`cmd+shift+c=copy-url`<br>`cmd+f=find` | Shortcut. Adds to the defaults; "cmd+t=unbind" removes one, "clear" removes all. Actions: new-tab, close-tab, reopen-closed-tab, reload, hard-reload, back, forward, focus-address, command-bar, toggle-sidebar, next-tab, previous-tab, next-space, previous-space, goto-space:N, pin-tab, reload-config, open-config, zoom-in, zoom-out, zoom-reset, copy-url, import-arc, find, unbind. *Repeatable.* |
+| `keybind` | mods+key=action | `cmd+t=new-tab`<br>`cmd+w=close-tab`<br>`cmd+shift+t=reopen-closed-tab`<br>`cmd+r=reload`<br>`cmd+shift+r=hard-reload`<br>`cmd+[=back`<br>`cmd+]=forward`<br>`cmd+l=focus-address`<br>`cmd+k=command-bar`<br>`cmd+s=toggle-sidebar`<br>`ctrl+tab=next-tab`<br>`ctrl+shift+tab=previous-tab`<br>`cmd+alt+right=next-space`<br>`cmd+alt+left=previous-space`<br>`ctrl+1=goto-space:1`<br>`ctrl+2=goto-space:2`<br>`ctrl+3=goto-space:3`<br>`ctrl+4=goto-space:4`<br>`ctrl+5=goto-space:5`<br>`cmd+d=pin-tab`<br>`cmd+shift+comma=reload-config`<br>`cmd+comma=open-config`<br>`cmd+equal=zoom-in`<br>`cmd+minus=zoom-out`<br>`cmd+0=zoom-reset`<br>`cmd+shift+c=copy-url`<br>`cmd+f=find`<br>`cmd+n=new-window` | Shortcut. Adds to the defaults; "cmd+t=unbind" removes one, "clear" removes all. Actions: new-tab, close-tab, reopen-closed-tab, reload, hard-reload, back, forward, focus-address, command-bar, toggle-sidebar, next-tab, previous-tab, next-space, previous-space, goto-space:N, pin-tab, reload-config, open-config, zoom-in, zoom-out, zoom-reset, copy-url, import-arc, find, new-window, new-folder, unbind. *Repeatable.* |
 
 ### Pages
 

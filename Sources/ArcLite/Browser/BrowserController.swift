@@ -1,25 +1,20 @@
 import AppKit
 import WebKit
 
-final class RootView: NSView {
-    var onLayout: (() -> Void)?
-    override func layout() { super.layout(); onLayout?() }
-}
-
-/// The single browser window and everything in it.
+/// The browser: Spaces, tabs, session, history and settings, shared by every window.
+/// Window-specific state (which Space and tab a window shows) lives in BrowserWindow.
 final class BrowserController: NSObject, NSWindowDelegate {
-    let window: NSWindow
-    private let root = RootView()
-    private let glass = GlassView()
-    private(set) var sidebar: SidebarView!
-    private let content = NSView()
-    private let notice = NoticeView()
-    private(set) var commandBar: CommandBar!
+    private(set) var windows: [BrowserWindow] = []
+    /// The window the user works in (the key window, or the last one that was).
+    private(set) var current: BrowserWindow!
+    var window: NSWindow { current.window }
+    var sidebar: SidebarView { current.sidebar }
+    var commandBar: CommandBar { current.commandBar }
+    var activeSpaceIndex: Int { current.spaceIndex }
 
     private(set) var spaces: [Space] = []
     /// Spaces removed from the config this session, unloaded, by name (see syncSpaces).
     private var removedSpaces: [String: Space] = [:]
-    private(set) var activeSpaceIndex = 0
     private(set) var theme: ResolvedTheme
     var config: Config { ConfigManager.shared.config }
     private var keymap: [KeyCombo: String] = [:]
@@ -33,7 +28,6 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var downloadNames: [ObjectIdentifier: String] = [:]
     /// Closed Today tabs by Space name, so a reopen never lands in another Space's cookie jar.
     private var closedTabs: [(URL, String)] = []
-    private var sidebarShown = true
     private var saveWork: DispatchWorkItem?
     private var faviconCache: [String: NSImage] = [:]
     /// Separate data stores are fixed at launch (space-separate-cookies needs a restart).
@@ -42,47 +36,22 @@ final class BrowserController: NSObject, NSWindowDelegate {
     let archive = ArchiveStore(file: SavedState.directory.appendingPathComponent("archive.json"))
     private let contentBlocker = ContentBlocker(directory: SavedState.directory)
 
-    var activeSpace: Space { spaces[activeSpaceIndex] }
-    var activeTab: Tab? { activeSpace.activeTab }
+    /// Peek web views and the Space whose cookies they use.
+    private var peekSpaces: [ObjectIdentifier: Space] = [:]
+
+    var activeSpace: Space { current.activeSpace }
+    var activeTab: Tab? { current.activeTab }
 
     override init() {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                          backing: .buffered, defer: false)
         theme = ThemeResolver.resolve(config: ConfigManager.shared.config, palette: nil, spaces: [], systemDark: false)
         separateCookies = ConfigManager.shared.config.bool("space-separate-cookies")
         (state, unreadableStateBackup) = SavedState.load(from: SavedState.url)
         super.init()
 
-        // This controller owns the window. AppKit's default for code-made windows releases them on
-        // close, which leaves `window` dangling and crashes on the next use (Dock reopen, a config reload).
-        window.isReleasedWhenClosed = false
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.isMovableByWindowBackground = true
-        window.minSize = NSSize(width: 600, height: 400)
-        window.collectionBehavior.insert(.fullScreenPrimary)
-        window.tabbingMode = .disallowed
-        window.delegate = self
-        window.setFrameAutosaveName("ArcLiteMain")
-        if !window.setFrameUsingName("ArcLiteMain") { window.center() }
-
-        root.wantsLayer = true
-        window.contentView = root
-        glass.frame = root.bounds
-        glass.autoresizingMask = [.width, .height]
-        root.addSubview(glass)
-        content.wantsLayer = true
-        content.layer?.masksToBounds = true
-        root.addSubview(content)
-        sidebar = SidebarView(browser: self)
-        root.addSubview(sidebar)
-        root.addSubview(notice)
-        commandBar = CommandBar(browser: self)
-        root.addSubview(commandBar)
-        root.onLayout = { [weak self] in self?.layoutViews() }
+        let first = BrowserWindow(browser: self, autosave: true)
+        first.window.delegate = self
+        windows = [first]
+        current = first
 
         wallpaper.window = window
         contentBlocker.notify = { [weak self] msg in self?.showNotice(msg) }
@@ -116,7 +85,40 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
     }
 
-    var isWindowVisible: Bool { window.isVisible }
+    var isWindowVisible: Bool { windows.contains { $0.window.isVisible } }
+
+    /// Opens another window on the same Spaces. It starts on the current Space with no tab selected.
+    func newWindow() {
+        let w = BrowserWindow(browser: self, autosave: false)
+        w.window.delegate = self
+        let from = current
+        w.spaceIndex = from?.spaceIndex ?? 0
+        if let f = from?.window.frame {
+            w.window.setFrame(f, display: false)
+            w.window.setFrameTopLeftPoint(w.window.cascadeTopLeft(from: NSPoint(x: f.minX, y: f.maxY)))
+        } else { w.window.center() }
+        w.setSelected(nil, in: w.activeSpace)
+        windows.append(w)
+        current = w
+        w.applyTheme(theme)
+        Glass.setWindowBlur(w.window, radius: config.int("window-glass-blur"))
+        w.showActiveTab()
+        w.window.makeKeyAndOrderFront(nil)
+        Log.write("window: opened window \(windows.count), visible=\(w.window.isVisible) frame=\(w.window.frame)")
+        commandBar.show(newTab: true)
+    }
+
+    /// Every window's sidebar (tabs, titles and selection can show in all of them).
+    func rebuildSidebars() { for w in windows { w.sidebar.rebuild() } }
+
+    /// Windows showing `space` reload their page area; the others redraw their sidebar.
+    private func refreshWindows(showing space: Space? = nil) {
+        for w in windows {
+            if space == nil || w.activeSpace === space { w.showActiveTab() } else { w.sidebar.rebuild() }
+        }
+    }
+
+    private func browserWindow(for nsWindow: NSWindow?) -> BrowserWindow? { windows.first { $0.window === nsWindow } }
 
     func showWindow() {
         window.makeKeyAndOrderFront(nil)
@@ -143,8 +145,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
         if changed.contains(where: { $0.hasPrefix("space") }) { syncSpaces() }
         wallpaper.configure(interval: c.duration("wallpaper-poll-interval"), colors: c.int("wallpaper-palette-colors"),
                             enabled: c.string("theme") == "wallpaper")
-        Glass.setWindowBlur(window, radius: c.int("window-glass-blur"))
-        if changed.contains("sidebar-auto-hide") { sidebarShown = !c.bool("sidebar-auto-hide") }
+        for w in windows {
+            Glass.setWindowBlur(w.window, radius: c.int("window-glass-blur"))
+            if changed.contains("sidebar-auto-hide") { w.sidebarShown = !c.bool("sidebar-auto-hide") }
+        }
         let transparent = c.bool("webview-transparent")
         for s in spaces { for t in s.allTabs { if let w = t.webView { setTransparent(w, transparent) } } }
         if changed.contains("user-agent") {
@@ -160,12 +164,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func applyTheme() {
         let systemDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         theme = ThemeResolver.resolve(config: config, palette: wallpaper.palette, spaces: spaces.map(\.spec), systemDark: systemDark)
-        window.appearance = NSAppearance(named: theme.dark ? .darkAqua : .aqua)
-        applyWindowChrome(style: UIStyle(config: config))
-        glass.apply(config: config, theme: theme, spaceColor: theme.spaceColor(activeSpaceIndex))
-        content.layer?.cornerRadius = config.cgFloat("page-corner-radius")
-        sidebar.rebuild()
-        root.needsLayout = true
+        for w in windows { w.applyTheme(theme) }
     }
 
     private func syncSpaces() {
@@ -178,7 +177,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         // Record the current tabs first, so a Space removed from the config (or renamed while typing)
         // gets its tabs back when it reappears instead of being saved over as empty.
         if !initial { saveNow() }
-        let activeName = initial ? state.activeSpace : activeSpace.spec.name
+        let activeNames = initial ? [state.activeSpace] : windows.map { Optional($0.activeSpace.spec.name) }
         let old = Dictionary(spaces.map { ($0.spec.name, $0) }, uniquingKeysWith: { a, _ in a })
         spaces = specs.map { spec in
             if let s = old[spec.name] ?? removedSpaces.removeValue(forKey: spec.name) { s.spec = spec; return s }
@@ -192,84 +191,31 @@ final class BrowserController: NSObject, NSWindowDelegate {
             for t in s.allTabs { unload(t) }
             removedSpaces[name] = s
         }
-        activeSpaceIndex = spaces.firstIndex { $0.spec.name == activeName } ?? 0
-        if sidebar != nil { showActiveTab() }
-    }
-
-    // MARK: Layout
-
-    private func layoutViews() {
-        let b = root.bounds
-        let c = config
-        let inset = c.cgFloat("page-inset")
-        let sw = CGFloat(c.int("sidebar-width"))
-        let right = c.string("sidebar-position") == "right"
-        let autoHide = c.bool("sidebar-auto-hide")
-        let chrome = windowChromeMetrics()
-        // Without a docked left sidebar the page starts below the window buttons.
-        let trafficLightRoom: CGFloat = (right || autoHide) && !chrome.fullScreen ? max(0, chrome.titlebarHeight - inset) : 0
-        let docked = !autoHide
-
-        var contentFrame = b
-        contentFrame.size.height -= trafficLightRoom
-        if docked {
-            contentFrame.size.width -= sw
-            if !right { contentFrame.origin.x += sw }
-        }
-        contentFrame = contentFrame.insetBy(dx: inset, dy: inset)
-        if docked && inset > 0 {
-            // No double gap next to the sidebar.
-            contentFrame.size.width += inset / 2
-            if !right { contentFrame.origin.x -= inset / 2 }
-        }
-        content.frame = contentFrame
-
-        let sx: CGFloat
-        if docked || sidebarShown { sx = right ? b.width - sw : 0 } else { sx = right ? b.width : -sw }
-        sidebar.frame = NSRect(x: sx, y: 0, width: sw, height: b.height)
-        sidebar.titlebarHeight = chrome.titlebarHeight
-        sidebar.trafficLightsMaxX = right || chrome.fullScreen ? 0 : max(0, chrome.trafficLightsMaxX - sx)
-        sidebar.glass.isHidden = docked
-        sidebar.layer?.shadowOpacity = docked ? 0 : 0.3
-
-        commandBar.frame = b
-        let nw = min(notice.preferredWidth, contentFrame.width - 2 * inset)
-        let nh = notice.preferredHeight
-        notice.frame = NSRect(x: (contentFrame.midX - nw / 2).rounded(), y: contentFrame.minY + nh / 2, width: nw, height: nh)
+        for (w, name) in zip(windows, activeNames) { w.spaceIndex = spaces.firstIndex { $0.spec.name == name } ?? 0 }
+        if !initial { refreshWindows() }
     }
 
     private func installMouseMonitor() {
-        window.acceptsMouseMovedEvents = true
         NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] e in
-            guard let self, self.config.bool("sidebar-auto-hide"), e.window == self.window else { return e }
-            let x = e.locationInWindow.x, w = self.root.bounds.width, sw = CGFloat(self.config.int("sidebar-width"))
-            let right = self.config.string("sidebar-position") == "right"
-            let edge = CGFloat(self.config.int("sidebar-auto-hide-trigger-width"))
-            let atEdge = right ? x >= w - edge : x <= edge
-            let inside = right ? x >= w - sw : x <= sw
-            if atEdge && !self.sidebarShown { self.setSidebar(shown: true) }
-            else if !inside && self.sidebarShown && self.sidebar.address.currentEditor() == nil { self.setSidebar(shown: false) }
+            self?.browserWindow(for: e.window)?.mouseMoved(e)
             return e
         }
     }
 
-    private func setSidebar(shown: Bool) {
-        sidebarShown = shown
-        UIStyle(config: config).animate { [self] in layoutViews() }
-    }
-
     // MARK: Notices
 
-    func showNotice(_ text: String) {
-        notice.show(text, duration: config.duration("notice-duration"))
-        root.needsLayout = true
-    }
+    func showNotice(_ text: String) { current.showNotice(text) }
 
     // MARK: Keys
 
     private func installKeyMonitor() {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self, e.window === self.window, let combo = KeyCombo(event: e), let action = self.keymap[combo] else { return e }
+            guard let self, let w = self.browserWindow(for: e.window) else { return e }
+            // Escape closes Peek (the page in it has the keyboard).
+            if w.peek != nil, e.keyCode == 53, e.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+                self.closePeek(in: w); return nil
+            }
+            guard let combo = KeyCombo(event: e), let action = self.keymap[combo] else { return e }
             // Let the command bar keep Escape, arrows and Enter.
             if self.commandBar.isOpen && combo.modifiers == 0 { return e }
             self.perform(action)
@@ -280,6 +226,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func perform(_ action: String) {
         let wv = activeTab?.webView
         switch action {
+        case "new-window": newWindow()
+        case "new-folder": newFolder(in: activeSpace)
         case "new-tab":
             let u = config.string("new-tab-url")
             if u.isEmpty { commandBar.show(newTab: true) } else { navigate(u, newTab: true) }
@@ -296,7 +244,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         case "back": wv?.goBack()
         case "forward": wv?.goForward()
         case "focus-address":
-            if config.bool("sidebar-auto-hide") && !sidebarShown { setSidebar(shown: true) }
+            if config.bool("sidebar-auto-hide") && !current.sidebarShown { current.setSidebar(shown: true) }
             sidebar.focusAddress()
         case "command-bar": commandBar.show(newTab: false, text: activeTab?.url?.absoluteString ?? "")
         case "toggle-sidebar":
@@ -307,7 +255,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         case "next-tab", "previous-tab":
             let tabs = activeSpace.pinned + activeSpace.today.reversed()
             guard !tabs.isEmpty else { return }
-            let i = tabs.firstIndex { $0.id == activeSpace.activeTabID } ?? 0
+            let i = tabs.firstIndex { $0.id == current.selectedID(in: activeSpace) } ?? 0
             select(tabs[(i + (action == "next-tab" ? 1 : -1) + tabs.count) % tabs.count])
         case "next-space": switchSpace(to: (activeSpaceIndex + 1) % spaces.count)
         case "previous-space": switchSpace(to: (activeSpaceIndex - 1 + spaces.count) % spaces.count)
@@ -432,43 +380,42 @@ final class BrowserController: NSObject, NSWindowDelegate {
         if sel {
             if sp !== activeSpace, let i = spaces.firstIndex(where: { $0 === sp }) { switchSpace(to: i) }
             select(tab)
-        } else { sidebar.rebuild() }
+        } else { rebuildSidebars() }
         scheduleSave()
         return tab
     }
 
-    func select(_ tab: Tab) {
+    /// Selects a tab in a window (the current one by default) and brings its page there.
+    func select(_ tab: Tab, in w: BrowserWindow? = nil) {
         guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
+        let w = w ?? current!
+        w.setSelected(tab.id, in: sp)
         sp.activeTabID = tab.id
         tab.lastActive = Date()
         if tab.webView == nil { load(tab, in: sp) }
         if tab.frozen { thaw(tab) }
-        if sp === activeSpace { showActiveTab() }
-        scheduleSave()
-    }
-
-    private func showActiveTab() {
-        content.subviews.forEach { $0.removeFromSuperview() }
-        if let t = activeTab {
-            if t.webView == nil { load(t, in: activeSpace) }
-            if let w = t.webView {
-                w.frame = content.bounds
-                w.autoresizingMask = [.width, .height]
-                content.addSubview(w)
-                if commandBar.isHidden && sidebar.address.currentEditor() == nil { window.makeFirstResponder(w) }
-            }
+        if sp === w.activeSpace {
+            closePeek(in: w)
+            w.showActiveTab(steal: true)
         }
-        window.title = activeTab?.displayTitle ?? "ArcLite"
-        sidebar.rebuild()
+        rebuildSidebars()
+        scheduleSave()
     }
 
-    func switchSpace(to i: Int) {
-        guard spaces.indices.contains(i), i != activeSpaceIndex else { return }
-        activeSpaceIndex = i
-        activeTab?.lastActive = Date()
-        glass.apply(config: config, theme: theme, spaceColor: theme.spaceColor(i))
-        showActiveTab()
+    /// Loads a tab's page if it has none (a window is about to show it).
+    func ensureLoaded(_ tab: Tab, in space: Space) {
+        if tab.webView == nil { load(tab, in: space) }
+    }
+
+    func switchSpace(to i: Int, in w: BrowserWindow? = nil) {
+        (w ?? current).switchSpace(to: i)
         scheduleSave()
+    }
+
+    /// Every window (and the Space's own last selection) that had `tab` selected in `sp` selects `next`.
+    private func replaceSelection(of tab: Tab, in sp: Space, with next: UUID?) {
+        if sp.activeTabID == tab.id { sp.activeTabID = next }
+        for w in windows where w.selectedID(in: sp) == tab.id { w.setSelected(next, in: sp) }
     }
 
     /// `remember: false` keeps the tab out of reopen-closed-tab history (download-only tabs).
@@ -476,10 +423,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
         guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         if tab.pinned {
             // Closing a pinned tab unloads it and sends it back to its pinned URL (Arc behavior).
-            let wasActive = sp.activeTabID == tab.id
-            discard(tab)
+            replaceSelection(of: tab, in: sp, with: sp.today.last?.id)
+            unload(tab)
             tab.url = tab.pinnedURL ?? tab.url
-            if wasActive { sp.activeTabID = sp.today.last?.id }
         } else {
             let keep = config.int("closed-tab-history")
             if remember, let u = tab.url {
@@ -491,12 +437,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
             let idx = order.firstIndex { $0 === tab } ?? 0
             sp.today.removeAll { $0 === tab }
             destroy(tab)
-            if sp.activeTabID == tab.id {
-                let rest = sp.pinned + sp.today.reversed()
-                sp.activeTabID = rest.isEmpty ? nil : rest[min(idx, rest.count - 1)].id
-            }
+            let rest = sp.pinned + sp.today.reversed()
+            replaceSelection(of: tab, in: sp, with: rest.isEmpty ? nil : rest[min(idx, rest.count - 1)].id)
         }
-        if sp === activeSpace { showActiveTab() } else { sidebar.rebuild() }
+        refreshWindows(showing: sp)
         scheduleSave()
     }
 
@@ -522,7 +466,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func togglePin(_ tab: Tab) {
         guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         sp.move(tab.id, to: tab.pinned ? .today(index: 0) : .pinned(folder: nil, index: sp.root.items.count))
-        sidebar.rebuild()
+        rebuildSidebars()
         scheduleSave()
     }
 
@@ -536,7 +480,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             move(tab, toSpace: i)
         }
         guard space.move(id, to: place) else { return }
-        sidebar.rebuild()
+        rebuildSidebars()
         scheduleSave()
     }
 
@@ -544,7 +488,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func openTab(url: URL, at place: DropPlace, in space: Space) {
         let t = Tab(url: url)
         space.insert(t, at: place)
-        if space === activeSpace { select(t) } else { sidebar.rebuild(); scheduleSave() }
+        if space === activeSpace { select(t) } else { rebuildSidebars(); scheduleSave() }
     }
 
     /// Makes a folder and starts renaming it. With `holding`, the tab moves into it (and is pinned).
@@ -553,7 +497,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let level = tab.flatMap { space.root.parent(of: $0)?.folder.id } ?? parent
         let f = space.newFolder(named: space.unusedFolderName(in: level), in: parent, holding: tab)
         if space !== activeSpace, let i = spaces.firstIndex(where: { $0 === space }) { switchSpace(to: i) }
-        if config.bool("sidebar-auto-hide") && !sidebarShown { setSidebar(shown: true) }
+        if config.bool("sidebar-auto-hide") && !current.sidebarShown { current.setSidebar(shown: true) }
+        rebuildSidebars()
         sidebar.beginRename(f)
         scheduleSave()
         return f
@@ -563,33 +508,33 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !n.isEmpty else { return }
         f.name = n
-        sidebar.rebuild()
+        rebuildSidebars()
         scheduleSave()
     }
 
     func toggleFolder(_ f: Folder) {
         f.collapsed.toggle()
-        sidebar.rebuild()
+        rebuildSidebars()
         scheduleSave()
     }
 
     /// Deletes a folder; its tabs and folders take its place.
     func deleteFolder(_ f: Folder, in space: Space) {
         space.removeFolderKeepingItems(f.id)
-        sidebar.rebuild()
+        rebuildSidebars()
         scheduleSave()
     }
 
     func move(_ tab: Tab, toSpace i: Int) {
         guard spaces.indices.contains(i), let from = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         from.detach(tab.id)
-        if from.activeTabID == tab.id { from.activeTabID = (from.pinned + from.today).last?.id }
+        replaceSelection(of: tab, in: from, with: (from.pinned + from.today).last?.id)
         // The page belongs to the old Space's cookie jar, so it reloads in the new one (without the
         // history saved at discard, which belongs to the old jar too).
         destroy(tab)
         tab.savedInteraction = nil
         spaces[i].insert(tab, at: tab.pinned ? .pinned(folder: nil, index: spaces[i].root.items.count) : .today(index: 0))
-        showActiveTab()
+        refreshWindows()
         scheduleSave()
     }
 
@@ -613,7 +558,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         userCSS.install(into: cfg.userContentController)
         for l in contentBlocker.lists { cfg.userContentController.add(l) }
         MediaTracker.install(on: cfg, handler: self)
-        let w = WKWebView(frame: content.bounds, configuration: cfg)
+        let w = WKWebView(frame: current.content.bounds, configuration: cfg)
         attach(w, to: tab)
         if !restoreInteraction(tab, into: w), let u = tab.url { w.open(u) }
     }
@@ -657,8 +602,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     }
 
     private func tabChanged(_ tab: Tab) {
-        if tab === activeTab { window.title = tab.displayTitle }
-        sidebar.rebuild()
+        for w in windows where w.activeTab === tab { w.window.title = tab.displayTitle }
+        rebuildSidebars()
         scheduleSave()
     }
 
@@ -703,14 +648,14 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     /// Every tab in every Space with what the lifecycle needs to know about it.
     private func lifecycleSnapshot() -> [(TabLifecycle.TabInfo, Tab, Space)] {
-        spaces.enumerated().flatMap { si, s in
+        spaces.flatMap { s in
             s.allTabs.map { t in
                 let w = t.webView
                 let capturing = w.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false
                 let info = TabLifecycle.TabInfo(
                     id: t.id, lastActive: t.lastActive, loadedAt: t.loadedAt, pinned: t.pinned, loaded: w != nil,
-                    frozen: t.frozen, host: t.url?.host, isActive: si == activeSpaceIndex && t.id == s.activeTabID,
-                    isSpaceSelection: t.id == s.activeTabID, playingMedia: w == nil ? false : !t.playingFrames.isEmpty,
+                    frozen: t.frozen, host: t.url?.host, isActive: self.windows.contains { $0.activeTab === t },
+                    isSpaceSelection: t.id == s.activeTabID || self.windows.contains { $0.selectedID(in: s) == t.id }, playingMedia: w == nil ? false : !t.playingFrames.isEmpty,
                     capturing: capturing)
                 return (info, t, s)
             }
@@ -732,7 +677,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             case .none: break
             }
         }
-        if changed { sidebar.rebuild(); scheduleSave() }
+        if changed { rebuildSidebars(); scheduleSave() }
     }
 
     private func relieveMemoryPressure(_ level: TabLifecycle.Pressure) {
@@ -741,7 +686,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         guard !victims.isEmpty else { return }
         for (info, t, _) in snap where victims.contains(info.id) { unload(t) }
         Log.write("memory pressure (\(level)): discarded \(victims.count) tab(s)")
-        sidebar.rebuild()
+        rebuildSidebars()
     }
 
     private func freezeTab(_ t: Tab) {
@@ -777,7 +722,68 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     func discard(_ t: Tab) {
         unload(t)
-        if t === activeTab { activeSpace.activeTabID = nil; showActiveTab() } else { sidebar.rebuild() }
+        let showing = windows.filter { $0.activeTab === t }
+        for w in showing { w.setSelected(nil, in: w.activeSpace); w.showActiveTab() }
+        if showing.isEmpty { rebuildSidebars() }
+    }
+
+    // MARK: Peek
+
+    /// Peek for a link: shift-click always (unless peek = off); with peek = pinned, also a clicked link
+    /// from a pinned tab to another site, like Arc.
+    private func shouldPeek(_ a: WKNavigationAction, from tab: Tab) -> Bool {
+        let mode = config.string("peek")
+        guard mode != "off", a.navigationType == .linkActivated, let u = a.request.url,
+              ["http", "https"].contains(u.scheme?.lowercased() ?? "") else { return false }
+        if a.modifierFlags.contains(.shift) && !a.modifierFlags.contains(.command) { return true }
+        guard mode == "pinned", tab.pinned, a.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return false }
+        return Self.site(u.host) != Self.site((tab.pinnedURL ?? tab.url)?.host)
+    }
+
+    /// The last two labels of a host ("mail.google.com" -> "google.com"), close enough to tell sites apart.
+    static func site(_ host: String?) -> String {
+        let parts = (host ?? "").lowercased().split(separator: ".")
+        return parts.suffix(2).joined(separator: ".")
+    }
+
+    /// Shows a Peek card in the current window, with a web view WebKit made (a popup) or a new one for `url`.
+    private func showPeek(_ given: WKWebView?, in space: Space, url: URL?) {
+        let w: WKWebView
+        if let given { w = given } else {
+            let cfg = WKWebViewConfiguration()
+            cfg.websiteDataStore = dataStore(for: space)
+            cfg.preferences.isElementFullscreenEnabled = true
+            userCSS.install(into: cfg.userContentController)
+            for l in contentBlocker.lists { cfg.userContentController.add(l) }
+            w = WKWebView(frame: .zero, configuration: cfg)
+        }
+        w.navigationDelegate = self
+        w.uiDelegate = self
+        w.allowsBackForwardNavigationGestures = true
+        w.isInspectable = config.bool("developer-extras")
+        let ua = config.string("user-agent")
+        if !ua.isEmpty { w.customUserAgent = ua }
+        peekSpaces[ObjectIdentifier(w)] = space
+        current.showPeek(w)
+        if let url { w.open(url) }
+    }
+
+    /// Closes the Peek card of a window (the current one by default) and frees its page.
+    func closePeek(in w: BrowserWindow? = nil) {
+        guard let wv = (w ?? current).detachPeek() else { return }
+        peekSpaces[ObjectIdentifier(wv)] = nil
+        wv.stopLoading()
+        wv.navigationDelegate = nil
+        wv.uiDelegate = nil
+    }
+
+    /// Keeps the Peek page as a new Today tab in its Space.
+    func openPeekAsTab() {
+        guard let wv = current.detachPeek() else { return }
+        let sp = peekSpaces.removeValue(forKey: ObjectIdentifier(wv)) ?? activeSpace
+        wv.removeFromSuperview()
+        let t = openTab(url: wv.url, in: sp, webView: wv)
+        if let title = wv.title, !title.isEmpty { t.title = title; rebuildSidebars() }
     }
 
     // MARK: Content blocking
@@ -785,11 +791,13 @@ final class BrowserController: NSObject, NSWindowDelegate {
     /// Puts the current compiled lists on every live web view (new ones get them in load).
     private func applyContentRules() {
         var done = Set<ObjectIdentifier>()
-        for s in spaces { for t in s.allTabs {
-            guard let ucc = t.webView?.configuration.userContentController, done.insert(ObjectIdentifier(ucc)).inserted else { continue }
+        let views = spaces.flatMap(\.allTabs).compactMap(\.webView) + windows.compactMap { $0.peek?.webView }
+        for w in views {
+            let ucc = w.configuration.userContentController
+            guard done.insert(ObjectIdentifier(ucc)).inserted else { continue }
             ucc.removeAllContentRuleLists()
             for l in contentBlocker.lists { ucc.add(l) }
-        } }
+        }
     }
 
     // MARK: User CSS
@@ -840,7 +848,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 DispatchQueue.main.async {
                     self?.faviconCache[key] = img
                     tab?.favicon = img
-                    self?.sidebar.rebuild()
+                    self?.rebuildSidebars()
                 }
             }.resume()
         }
@@ -928,9 +936,29 @@ final class BrowserController: NSObject, NSWindowDelegate {
     // MARK: NSWindowDelegate
 
     func windowDidChangeScreen(_ notification: Notification) { wallpaper.check() }
-    func windowDidEnterFullScreen(_ notification: Notification) { root.needsLayout = true }
-    func windowDidExitFullScreen(_ notification: Notification) { root.needsLayout = true }
-    func windowDidBecomeKey(_ notification: Notification) { Glass.setWindowBlur(window, radius: config.int("window-glass-blur")) }
+    func windowDidEnterFullScreen(_ notification: Notification) { browserWindow(for: notification.object as? NSWindow)?.root.needsLayout = true }
+    func windowDidExitFullScreen(_ notification: Notification) { browserWindow(for: notification.object as? NSWindow)?.root.needsLayout = true }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let w = browserWindow(for: notification.object as? NSWindow) else { return }
+        current = w
+        wallpaper.window = w.window
+        Glass.setWindowBlur(w.window, radius: config.int("window-glass-blur"))
+    }
+
+    /// Closing a window keeps its tabs (they are shared). The last window stays around hidden, so
+    /// the Dock icon brings it back as it was.
+    func windowWillClose(_ notification: Notification) {
+        guard windows.count > 1, let w = browserWindow(for: notification.object as? NSWindow) else { return }
+        closePeek(in: w)
+        w.content.subviews.forEach { $0.removeFromSuperview() }
+        w.window.delegate = nil
+        windows.removeAll { $0 === w }
+        if current === w { current = windows.last }
+        wallpaper.window = current.window
+        // A page that was only on screen in the closed window goes to another window showing it.
+        for o in windows { o.showActiveTab() }
+    }
 }
 
 // MARK: - WebKit delegates
@@ -948,17 +976,25 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // target=_blank and window.open: a new tab in the same Space (same configuration, same cookies).
-        let w = WKWebView(frame: content.bounds, configuration: configuration)
-        let sp = tab(for: webView)?.1 ?? activeSpace
-        openTab(url: navigationAction.request.url, in: sp, webView: w)
+        let w = WKWebView(frame: current.content.bounds, configuration: configuration)
+        let source = tab(for: webView)
+        if let (t, sp) = source, shouldPeek(navigationAction, from: t) {
+            showPeek(w, in: sp, url: nil)
+            return w
+        }
+        openTab(url: navigationAction.request.url, in: source?.1 ?? peekSpaces[ObjectIdentifier(webView)] ?? activeSpace, webView: w)
         return w
     }
 
     func webViewDidClose(_ webView: WKWebView) {
         if let (t, _) = tab(for: webView) { close(t) }
+        else if let w = windows.first(where: { $0.peek?.webView === webView }) { closePeek(in: w) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let sp = peekSpaces[ObjectIdentifier(webView)], config.bool("history"), let u = webView.url {
+            history.record(url: u, title: webView.title ?? "", space: sp.spec.name)
+        }
         guard let (t, s) = tab(for: webView) else { return }
         if config.bool("history"), let u = webView.url { history.record(url: u, title: webView.title ?? t.title, space: s.spec.name) }
         fetchFavicon(for: t)
@@ -971,18 +1007,25 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     private func loadFailed(_ webView: WKWebView, _ error: Error) {
         let e = error as NSError
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
-        if tab(for: webView)?.0 === activeTab { showNotice(e.localizedDescription) }
+        if let t = tab(for: webView)?.0, windows.contains(where: { $0.activeTab === t }) { showNotice(e.localizedDescription) }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let (t, _) = tab(for: webView) else { return }
         // A background tab would otherwise show a blank page when selected: drop it so it reloads then.
-        if t === activeTab { webView.reload() } else { destroy(t); sidebar.rebuild() }
+        if webView.window != nil { webView.reload() } else { destroy(t); rebuildSidebars() }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if navigationAction.shouldPerformDownload { decisionHandler(.download); return }
+        // Shift-click, or a link from a pinned tab to another site: Peek.
+        if let (t, sp) = tab(for: webView), let u = navigationAction.request.url, navigationAction.targetFrame?.isMainFrame == true,
+           shouldPeek(navigationAction, from: t) {
+            decisionHandler(.cancel)
+            showPeek(nil, in: sp, url: u)
+            return
+        }
         // Cmd-click or middle-click opens a background tab.
         if navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2,
            navigationAction.navigationType == .linkActivated,
@@ -994,13 +1037,14 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             decisionHandler(.cancel)
             // A clicked link opens its app directly; anything else (redirects, scripts, iframes) asks first,
             // so a page cannot launch apps on its own.
-            if navigationAction.navigationType == .linkActivated { NSWorkspace.shared.open(u) } else { confirmOpenExternal(u) }
+            if navigationAction.navigationType == .linkActivated { NSWorkspace.shared.open(u) } else { confirmOpenExternal(u, from: webView) }
             return
         }
         decisionHandler(.allow)
     }
 
-    private func confirmOpenExternal(_ u: URL) {
+    private func confirmOpenExternal(_ u: URL, from webView: WKWebView) {
+        let window = webView.window ?? self.window
         guard window.attachedSheet == nil, let app = NSWorkspace.shared.urlForApplication(toOpen: u) else { return }
         let a = NSAlert()
         a.messageText = "Open \(FileManager.default.displayName(atPath: app.path))?"
@@ -1054,14 +1098,14 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping () -> Void) {
         let a = NSAlert(); a.messageText = message
-        a.beginSheetModal(for: window) { _ in completionHandler() }
+        a.beginSheetModal(for: webView.window ?? window) { _ in completionHandler() }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (Bool) -> Void) {
         let a = NSAlert(); a.messageText = message
         a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
-        a.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
+        a.beginSheetModal(for: webView.window ?? window) { completionHandler($0 == .alertFirstButtonReturn) }
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
@@ -1069,7 +1113,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         let p = NSOpenPanel()
         p.allowsMultipleSelection = parameters.allowsMultipleSelection
         p.canChooseDirectories = parameters.allowsDirectories
-        p.beginSheetModal(for: window) { completionHandler($0 == .OK ? p.urls : nil) }
+        p.beginSheetModal(for: webView.window ?? window) { completionHandler($0 == .OK ? p.urls : nil) }
     }
 }
 

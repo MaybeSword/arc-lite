@@ -79,6 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .separator(),
             item("Quit ArcLite", #selector(NSApplication.terminate(_:)), "q"),
         ])
+        let newWindow = item("New Window", #selector(newWindow))
+        newWindow.target = self
+        let closeWindow = item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
+        sub("File", [newWindow, .separator(), closeWindow])
         sub("Edit", [
             item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
             item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"),
@@ -93,5 +97,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openConfig() { ConfigManager.shared.openInEditor() }
+    @objc private func newWindow() { browser?.newWindow() }
     @objc private func reloadConfig() { ConfigManager.shared.reload(manual: true) }
 }

@@ -43,6 +43,18 @@ Problems show as a small notice at the bottom of the window. The same text goes 
 
 ArcLite only reads `~/Library/Application Support/Arc/StorableSidebar.json` (change it with `arc-import-path`). It never writes to Arc's folder. Cookies, passwords, history and Today tabs are not imported. Details: [docs/arc-import.md](docs/arc-import.md).
 
+## Sidebar, windows and Peek
+
+- **Drag** tabs and folders to reorder them. Drop a Today tab on the pinned section to pin it, or a pinned tab below New Tab to unpin it. Drop a tab on a Space button to move it there. Links dragged in from a page or another app open where you drop them.
+- **Folders** nest. Right-click a tab and choose Add to New Folder, or right-click empty sidebar space and choose New Folder. Double-click a folder (or right-click, Rename Folder) to rename it in place.
+- **Windows** (⌘N) share the same Spaces and tabs. Each window shows its own Space and selected tab. A page is on screen in one window at a time; the other window shows "Show Here".
+- **Peek**: a link from a pinned tab to another site, or any shift-click, opens in a floating card. Escape closes it, the expand button keeps it as a tab. `peek = shift-click` or `peek = off` changes this.
+
+## History, archive and blocking
+
+- The command bar mixes in pages you visited and tabs you closed. Type `history:` or `archive:` first to search only those. Choosing an archived tab reopens it in its own Space. History is kept per Space in `history.json`, closed and auto-archived tabs in `archive.json`, both next to `state.json`.
+- `content-blocking = true` turns on ad and tracker blocking with EasyList and EasyPrivacy (downloaded only while it is on, cached, refreshed every 4 days). `content-blocker-allow = example.com` turns it off for one site. Details: [docs/design/06-sidebar-windows-blocking.md](docs/design/06-sidebar-windows-blocking.md).
+
 ## Engine version
 
 There is no Chromium version to bump. ArcLite uses the WebKit that ships with macOS, so a macOS update updates the engine. Why WebKit and not Chromium: [docs/design/01-engine-webkit.md](docs/design/01-engine-webkit.md).
@@ -62,6 +74,8 @@ There is no Chromium version to bump. ArcLite uses the WebKit that ships with ma
 | ⌘⇧, | Reload config |
 | ⌘, | Open config |
 | ⌘F | Find in page |
+| ⌘N | New window |
+| Shift-click a link | Peek |
 
 Change any of them with `keybind = ...`. `keybind = cmd+s=unbind` removes one.
 

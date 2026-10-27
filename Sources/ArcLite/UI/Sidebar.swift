@@ -3,7 +3,8 @@ import AppKit
 /// Sidebar: toolbar buttons next to the window buttons, address field, Space title,
 /// pinned and Today tabs, Space switcher. Metrics follow the Safari and Finder sidebars.
 final class SidebarView: NSView {
-    unowned let browser: BrowserController
+    unowned let host: BrowserWindow
+    var browser: BrowserController { host.browser }
     let glass = GlassView()
     let addressBar = AddressBar()
     /// The address text field (BrowserController checks whether it is being edited).
@@ -36,10 +37,10 @@ final class SidebarView: NSView {
     var trafficLightsMaxX: CGFloat = 0 { didSet { if trafficLightsMaxX != oldValue { needsLayout = true } } }
 
     /// The Space this sidebar shows.
-    var space: Space { browser.activeSpace }
+    var space: Space { host.activeSpace }
 
-    init(browser: BrowserController) {
-        self.browser = browser
+    init(host: BrowserWindow) {
+        self.host = host
         super.init(frame: .zero)
         glass.frame = bounds
         glass.autoresizingMask = [.width, .height]
@@ -54,8 +55,8 @@ final class SidebarView: NSView {
 
         addressBar.onSubmit = { [weak self] text in
             guard let self else { return }
-            self.browser.navigate(text, newTab: self.browser.activeTab == nil)
-            self.window?.makeFirstResponder(self.browser.activeTab?.webView)
+            self.browser.navigate(text, newTab: self.host.activeTab == nil)
+            self.window?.makeFirstResponder(self.host.activeTab?.webView)
         }
         addressBar.onEndEditing = { [weak self] in self?.updateAddress() }
 
@@ -127,9 +128,9 @@ final class SidebarView: NSView {
     func focusAddress() { addressBar.focus() }
 
     func updateAddress() {
-        addressBar.show(url: browser.activeTab?.url)
-        backButton.isEnabled = browser.activeTab?.webView?.canGoBack ?? false
-        forwardButton.isEnabled = browser.activeTab?.webView?.canGoForward ?? false
+        addressBar.show(url: host.activeTab?.url)
+        backButton.isEnabled = host.activeTab?.webView?.canGoBack ?? false
+        forwardButton.isEnabled = host.activeTab?.webView?.canGoForward ?? false
     }
 
     var uiFont: NSFont { style.font }
@@ -141,7 +142,8 @@ final class SidebarView: NSView {
         let theme = browser.theme
         let c = browser.config
         let space = self.space
-        let spaceColor = theme.spaceColor(browser.activeSpaceIndex)
+        let spaceColor = theme.spaceColor(host.spaceIndex)
+        let selected = host.selectedID(in: space)
 
         glass.apply(config: c, theme: theme, spaceColor: spaceColor)
         addressBar.apply(style: style, theme: theme)
@@ -161,9 +163,9 @@ final class SidebarView: NSView {
         let aliveFolders = Set(space.root.folders.map(\.id))
         folderRows = folderRows.filter { aliveFolders.contains($0.key) }
         func row(_ tab: Tab, depth: Int) -> TabRow {
-            let r = rows[tab.id] ?? TabRow(tab: tab, browser: browser)
+            let r = rows[tab.id] ?? TabRow(tab: tab, host: host)
             rows[tab.id] = r
-            r.update(style: style, theme: theme, active: tab.id == space.activeTabID, accent: spaceColor, depth: depth)
+            r.update(style: style, theme: theme, active: tab.id == selected, accent: spaceColor, depth: depth)
             return r
         }
         var views: [NSView] = []
@@ -172,10 +174,10 @@ final class SidebarView: NSView {
             for item in folder.items {
                 switch item {
                 case .tab(let t):
-                    if !hidden || t.id == space.activeTabID { views.append(row(t, depth: depth)) }
+                    if !hidden || t.id == selected { views.append(row(t, depth: depth)) }
                 case .folder(let f):
                     if !hidden {
-                        let r = folderRows[f.id] ?? FolderRow(folder: f, browser: browser)
+                        let r = folderRows[f.id] ?? FolderRow(folder: f, host: host)
                         folderRows[f.id] = r
                         r.update(style: style, theme: theme, depth: depth)
                         views.append(r)
@@ -214,8 +216,8 @@ final class SidebarView: NSView {
 
         switcher.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, s) in browser.spaces.enumerated() {
-            let b = SpaceButton(space: s, index: i, active: i == browser.activeSpaceIndex, color: theme.spaceColor(i),
-                                theme: theme, style: style, browser: browser)
+            let b = SpaceButton(space: s, index: i, active: i == host.spaceIndex, color: theme.spaceColor(i),
+                                theme: theme, style: style, host: host)
             switcher.addArrangedSubview(b)
         }
         updateAddress()
@@ -379,14 +381,15 @@ extension NSPasteboard.PasteboardType {
 /// Space switcher button: the Space emoji in a circle filled with the Space color when active.
 /// A tab dropped on it moves to that Space.
 final class SpaceButton: NSButton {
-    private unowned let browser: BrowserController
+    private unowned let host: BrowserWindow
+    private var browser: BrowserController { host.browser }
     private var hovering = false { didSet { update() } }
     private let active: Bool
     private let color: NSColor
     private let theme: ResolvedTheme
 
-    init(space: Space, index: Int, active: Bool, color: NSColor, theme: ResolvedTheme, style: UIStyle, browser: BrowserController) {
-        self.browser = browser
+    init(space: Space, index: Int, active: Bool, color: NSColor, theme: ResolvedTheme, style: UIStyle, host: BrowserWindow) {
+        self.host = host
         self.active = active
         self.color = color
         self.theme = theme
@@ -410,7 +413,7 @@ final class SpaceButton: NSButton {
         update()
     }
 
-    @objc private func clicked() { browser.switchSpace(to: tag) }
+    @objc private func clicked() { browser.switchSpace(to: tag, in: host) }
 
     private func droppedTab(_ info: NSDraggingInfo) -> Tab? {
         guard let id = info.draggingPasteboard.string(forType: .sidebarItem).flatMap(UUID.init(uuidString:)) else { return nil }
@@ -477,12 +480,13 @@ final class SeparatorRow: NSView {
 /// A sidebar row that can be dragged (a tab or a folder). Click actions run on mouse up, so a drag
 /// never selects or toggles anything.
 class DraggableRow: NSView, NSDraggingSource {
-    unowned let browser: BrowserController
+    unowned let host: BrowserWindow
+    var browser: BrowserController { host.browser }
     private var downPoint: NSPoint?
     private var dragging = false
 
-    init(browser: BrowserController) {
-        self.browser = browser
+    init(host: BrowserWindow) {
+        self.host = host
         super.init(frame: .zero)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -559,9 +563,9 @@ final class TabRow: DraggableRow {
     private var heightConstraint: NSLayoutConstraint!
     private var sizeConstraints: [NSLayoutConstraint] = []
 
-    init(tab: Tab, browser: BrowserController) {
+    init(tab: Tab, host: BrowserWindow) {
         self.tab = tab
-        super.init(browser: browser)
+        super.init(host: host)
         wantsLayer = true
         layer?.cornerCurve = .continuous
         layer?.shadowColor = NSColor.black.cgColor
@@ -660,7 +664,7 @@ final class TabRow: DraggableRow {
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
-    override func clicked(count: Int) { if count == 1 { browser.select(tab) } }
+    override func clicked(count: Int) { if count == 1 { browser.select(tab, in: host) } }
     override func otherMouseUp(with event: NSEvent) { browser.close(tab) }
     @objc private func closeTab() { browser.close(tab) }
 
@@ -691,7 +695,7 @@ final class TabRow: DraggableRow {
         }
         let move = NSMenuItem(title: "Move to Space", action: nil, keyEquivalent: "")
         let sub = NSMenu()
-        for (i, s) in browser.spaces.enumerated() where i != browser.activeSpaceIndex {
+        for (i, s) in browser.spaces.enumerated() where i != host.spaceIndex {
             let it = sub.addItem(withTitle: "\(s.spec.emoji) \(s.spec.name)", action: #selector(moveTo(_:)), keyEquivalent: "")
             it.tag = i; it.target = self
         }
@@ -736,9 +740,9 @@ final class FolderRow: DraggableRow, NSTextFieldDelegate {
     /// Set while a dragged tab would drop into this folder.
     var dropHighlight = false { didSet { if dropHighlight != oldValue { updateBackground() } } }
 
-    init(folder: Folder, browser: BrowserController) {
+    init(folder: Folder, host: BrowserWindow) {
         self.folder = folder
-        super.init(browser: browser)
+        super.init(host: host)
         wantsLayer = true
         layer?.cornerCurve = .continuous
         label.lineBreakMode = .byTruncatingTail
@@ -828,12 +832,12 @@ final class FolderRow: DraggableRow, NSTextFieldDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         if sel == #selector(NSResponder.cancelOperation(_:)) {
             finishRename(commit: false)
-            window?.makeFirstResponder(browser.activeTab?.webView)
+            window?.makeFirstResponder(host.activeTab?.webView)
             return true
         }
         if sel == #selector(NSResponder.insertNewline(_:)) {
             finishRename(commit: true)
-            window?.makeFirstResponder(browser.activeTab?.webView)
+            window?.makeFirstResponder(host.activeTab?.webView)
             return true
         }
         return false

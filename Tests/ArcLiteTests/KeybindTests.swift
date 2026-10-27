@@ -11,6 +11,18 @@ final class KeybindTests: XCTestCase {
         XCTAssertEqual(Keybinds.table(from: .defaults).count, defs.count)
     }
 
+    func testNewWindowIsCmdN() throws {
+        let combo = try XCTUnwrap(KeyCombo.parse("cmd+n").combo)
+        XCTAssertEqual(Keybinds.table(from: .defaults)[combo], "new-window")
+        XCTAssertNil(Schema.validateKeybind("cmd+shift+f=new-folder"))
+    }
+
+    func testPeekSiteComparison() {
+        XCTAssertEqual(BrowserController.site("mail.google.com"), BrowserController.site("docs.google.com"))
+        XCTAssertNotEqual(BrowserController.site("github.com"), BrowserController.site("gitlab.com"))
+        XCTAssertNotEqual(BrowserController.site("localhost"), BrowserController.site("127.0.0.1"))
+    }
+
     func testPlainKeysAreRejectedButFKeysAndModifiedKeysPass() {
         for v in ["a=new-tab", "shift+a=new-tab", "escape=find", "esc=find", "tab=next-tab", "enter=reload",
                   "shift+escape=find", "delete=back", "space=reload", "left=back"] {

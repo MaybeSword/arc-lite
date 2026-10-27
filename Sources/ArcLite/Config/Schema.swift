@@ -74,6 +74,7 @@ enum Schema {
         "focus-address", "command-bar", "toggle-sidebar", "next-tab", "previous-tab",
         "next-space", "previous-space", "goto-space:N", "pin-tab", "reload-config", "open-config",
         "zoom-in", "zoom-out", "zoom-reset", "copy-url", "import-arc", "find",
+        "new-window", "new-folder",
         "unbind",
     ]
 
@@ -231,6 +232,9 @@ enum Schema {
         OptionDef(key: "closed-tab-history", kind: .int(0...1000), defaults: ["100"],
                   description: "How many closed tabs reopen-closed-tab remembers. 0 turns it off.",
                   category: "Tabs"),
+        OptionDef(key: "peek", kind: .choice(["pinned", "shift-click", "off"]), defaults: ["pinned"],
+                  description: "Peek opens a link in a floating card over the page. pinned: links from a pinned tab to another site, and shift-click. shift-click: only shift-click. off: never.",
+                  category: "Tabs"),
         OptionDef(key: "tab-lazy-restore", kind: .bool, defaults: ["true"],
                   description: "Restored tabs load only when first selected.", category: "Tabs"),
         OptionDef(key: "tab-lifecycle-interval", kind: .duration, defaults: ["30s"],
@@ -299,7 +303,7 @@ enum Schema {
                       "ctrl+4=goto-space:4", "ctrl+5=goto-space:5",
                       "cmd+d=pin-tab", "cmd+shift+comma=reload-config", "cmd+comma=open-config",
                       "cmd+equal=zoom-in", "cmd+minus=zoom-out", "cmd+0=zoom-reset",
-                      "cmd+shift+c=copy-url", "cmd+f=find",
+                      "cmd+shift+c=copy-url", "cmd+f=find", "cmd+n=new-window",
                   ],
                   description: "Shortcut. Adds to the defaults; \"cmd+t=unbind\" removes one, \"clear\" removes all. Actions: \(actions.joined(separator: ", ")).",
                   category: "Keybinds", repeatable: true, appendsToDefaults: true),
