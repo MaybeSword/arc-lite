@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// The value type of a config option. Validation, the generated default file and the docs all read this.
 enum OptionKind {
@@ -329,7 +329,14 @@ enum Schema {
         if v == "clear" { return nil }
         guard let eq = v.lastIndex(of: "=") else { return "keybind takes mods+key=action" }
         let action = String(v[v.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
-        if let err = KeyCombo.parse(String(v[..<eq])).error { return err }
+        let parsed = KeyCombo.parse(String(v[..<eq]))
+        if let err = parsed.error { return err }
+        // A key with no cmd/ctrl/alt would swallow typing in every text field and page.
+        if let c = parsed.combo, action != "unbind",
+           NSEvent.ModifierFlags(rawValue: c.modifiers).intersection([.command, .control, .option]).isEmpty,
+           !(c.key.hasPrefix("f") && c.key.count > 1) {
+            return "keybind \"\(v[..<eq])\" needs cmd, ctrl or alt (plain keys would eat typing)"
+        }
         if action.hasPrefix("goto-space:") {
             return Int(action.dropFirst("goto-space:".count)).map { $0 >= 1 ? nil : "space number starts at 1" } ?? "goto-space needs a number"
         }

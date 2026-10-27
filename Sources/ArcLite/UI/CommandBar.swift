@@ -21,6 +21,9 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     private var selected = 0
     /// true = opening a new tab; false = changing the current tab.
     private var newTabMode = true
+    /// Find in page (⌘F): Enter searches the current page instead of the web.
+    private var findMode = false
+    private var lastFind = ""
     private var style = UIStyle.current
 
     init(browser: BrowserController) {
@@ -86,10 +89,13 @@ final class CommandBar: NSView, NSTextFieldDelegate {
 
     var isOpen: Bool { !isHidden }
 
-    func show(newTab: Bool, text: String = "") {
+    func show(newTab: Bool, text: String = "", find: Bool = false) {
         style = UIStyle.current
         applyStyle()
         newTabMode = newTab
+        findMode = find
+        field.placeholderString = find ? "Find in page" : "Search, enter a URL, or type a command"
+        let text = find ? lastFind : text
         let wasHidden = isHidden
         isHidden = false
         field.stringValue = text
@@ -153,6 +159,22 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         let lq = q.lowercased()
         var out: [Item] = []
         let newTab = newTabMode
+        if findMode {
+            if !q.isEmpty {
+                out.append(Item(title: "Find “\(q)” in page", subtitle: "Enter again for the next match", symbol: "text.magnifyingglass") { [weak self, weak browser] in
+                    self?.lastFind = q
+                    browser?.find(q)
+                })
+            }
+            items = out
+            selected = 0
+            renderRows()
+            needsLayout = true
+            return
+        }
+        // A command whose name starts with the query goes first, so "reload c" + Enter runs it.
+        let commands = browser.commands().filter { lq.isEmpty || $0.title.lowercased().contains(lq) }
+        if lq.count >= 2 { out += commands.filter { $0.title.lowercased().hasPrefix(lq) } }
         if !q.isEmpty {
             let (url, isSearch) = browser.resolveInput(q)
             out.append(Item(title: isSearch ? "Search for “\(q)”" : "Open \(url?.absoluteString ?? q)",
@@ -169,7 +191,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             }
         }
         // Commands.
-        for c in browser.commands() where lq.isEmpty || c.title.lowercased().contains(lq) {
+        for c in commands where !(lq.count >= 2 && c.title.lowercased().hasPrefix(lq)) {
             out.append(c)
         }
         items = Array(out.prefix(style.commandBarMaxResults))

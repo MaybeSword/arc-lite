@@ -299,7 +299,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 showNotice("Copied \(u.absoluteString)")
             }
         case "import-arc": importArc()
-        case "find": commandBar.show(newTab: false, text: "find ")
+        case "find": commandBar.show(newTab: false, find: true)
         default:
             if action.hasPrefix("goto-space:"), let n = Int(action.dropFirst("goto-space:".count)), n >= 1, n <= spaces.count {
                 switchSpace(to: n - 1)
@@ -333,7 +333,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let t = text.trimmingCharacters(in: .whitespaces)
         if let u = URL(string: t), let s = u.scheme?.lowercased(), ["http", "https", "file", "about", "data"].contains(s) { return (u, false) }
         if !t.contains(" ") {
-            if t.hasPrefix("localhost") || t.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?(/.*)?$"#, options: .regularExpression) != nil {
+            if t.lowercased().hasPrefix("localhost") || t.hasPrefix("[") || t.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?(/.*)?$"#, options: .regularExpression) != nil {
                 return (URL(string: "http://" + t), false)
             }
             if t.range(of: #"^[^\s/]+\.[a-z]{2,}(:\d+)?(/.*)?$"#, options: [.regularExpression, .caseInsensitive]) != nil {
@@ -358,7 +358,6 @@ final class BrowserController: NSObject, NSWindowDelegate {
     }
 
     func navigate(_ text: String, newTab: Bool) {
-        if text.hasPrefix("find ") { find(String(text.dropFirst(5))); return }
         guard let url = resolveInput(text).0 else { showNotice("Can't open \(text)"); return }
         if newTab || activeTab == nil { openTab(url: url) }
         else if let t = activeTab {
@@ -464,6 +463,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func move(_ tab: Tab, toSpace i: Int) {
         guard spaces.indices.contains(i), let from = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         from.pinned.removeAll { $0 === tab }; from.today.removeAll { $0 === tab }
+        tab.folder = nil
         if from.activeTabID == tab.id { from.activeTabID = (from.pinned + from.today).last?.id }
         // The page belongs to the old Space's cookie jar, so it reloads in the new one (without the
         // history saved at discard, which belongs to the old jar too).
@@ -834,8 +834,9 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if navigationAction.shouldPerformDownload { decisionHandler(.download); return }
-        // Cmd-click opens a background tab.
-        if navigationAction.modifierFlags.contains(.command), navigationAction.navigationType == .linkActivated,
+        // Cmd-click or middle-click opens a background tab.
+        if navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2,
+           navigationAction.navigationType == .linkActivated,
            let u = navigationAction.request.url {
             openTab(url: u, in: tab(for: webView)?.1, select: false)
             decisionHandler(.cancel); return
@@ -861,11 +862,17 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        let attachment = navigationResponse.isForMainFrame && disposition.lowercased().hasPrefix("attachment")
+        decisionHandler(navigationResponse.canShowMIMEType && !attachment ? .allow : .download)
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+        // A Today tab opened only to download a file would stay blank and download again on relaunch.
+        if webView.backForwardList.currentItem == nil, let (t, _) = tab(for: webView), !t.pinned { close(t) }
+    }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping (URL?) -> Void) {
