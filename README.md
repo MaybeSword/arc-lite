@@ -6,7 +6,7 @@ It runs on WebKit (the engine in Safari), so it uses much less memory than a Chr
 
 ## Build and run
 
-Needs macOS 14 or later (Liquid Glass needs macOS 26) and Xcode 16 or later. There are no third-party dependencies.
+Runs on macOS 14 or later (Liquid Glass needs macOS 26). Building needs Xcode 26 or later (the macOS 26 SDK). There are no third-party dependencies. There are no third-party dependencies.
 
 ```sh
 cd ~/dev/arc-lite
