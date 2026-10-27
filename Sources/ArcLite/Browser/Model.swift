@@ -84,7 +84,9 @@ struct SavedState: Codable {
     var extraSpaces: [SpaceSpec] = []
 
     static var url: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ArcLite")
+        // With --config, state lives beside that config, so test runs never touch the real session.
+        let dir = ConfigManager.overridePath != nil ? ConfigManager.configDirectory
+            : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ArcLite")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("state.json")
     }

@@ -20,6 +20,8 @@ final class SidebarView: NSView {
     private var navGroup: ToolbarGroup!
     private var rows: [UUID: TabRow] = [:]
     private var listIdentity: [ObjectIdentifier] = []
+    /// Collapsed pinned folders, keyed "Space/Folder". Kept for the session.
+    private var collapsedFolders: Set<String> = []
     private var style = UIStyle.current
 
     /// Set by the browser on layout: height of the title bar and right edge of the window buttons
@@ -150,7 +152,19 @@ final class SidebarView: NSView {
         var views: [NSView] = []
         if !space.pinned.isEmpty {
             views.append(sectionLabel("Pinned", theme: theme))
-            views += space.pinned.map(row)
+            views += space.pinned.filter { $0.folder == nil }.map(row)
+            var folders: [String] = []
+            for t in space.pinned { if let f = t.folder, !folders.contains(f) { folders.append(f) } }
+            for f in folders {
+                let key = "\(space.spec.name)/\(f)"
+                let open = !collapsedFolders.contains(key)
+                views.append(FolderRow(title: f, open: open, style: style, theme: theme) { [weak self] in
+                    if open { self?.collapsedFolders.insert(key) } else { self?.collapsedFolders.remove(key) }
+                    self?.rebuild()
+                })
+                // A collapsed folder still shows its selected tab, like Arc.
+                views += space.pinned.filter { $0.folder == f && (open || $0.id == space.activeTabID) }.map(row)
+            }
             views.append(SeparatorRow(color: theme.foreground.withAlphaComponent(theme.dark ? 0.14 : 0.10), inset: style.sidebarPadding))
         }
         views.append(ActionRow(title: "New Tab", symbol: "plus", style: style, color: theme.secondaryForeground) { [weak browser] in
@@ -324,7 +338,8 @@ final class TabRow: NSView {
         let inset = ((style.rowHeight - style.iconSize) / 2).rounded()
         sizeConstraints = [icon.widthAnchor.constraint(equalToConstant: style.iconSize),
                            icon.heightAnchor.constraint(equalToConstant: style.iconSize),
-                           icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset + 2),
+                           icon.leadingAnchor.constraint(equalTo: leadingAnchor,
+                                                         constant: inset + 2 + (tab.folder != nil && tab.pinned ? style.iconSize + 4 : 0)),
                            close.widthAnchor.constraint(equalToConstant: closeSize),
                            close.heightAnchor.constraint(equalToConstant: closeSize),
                            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -((style.rowHeight - closeSize) / 2).rounded())]
@@ -394,6 +409,9 @@ final class TabRow: NSView {
         if tab.webView != nil {
             m.addItem(withTitle: "Unload from Memory", action: #selector(unload), keyEquivalent: "").target = self
         }
+        if tab.folder != nil {
+            m.addItem(withTitle: "Remove from Folder", action: #selector(removeFromFolder), keyEquivalent: "").target = self
+        }
         let move = NSMenuItem(title: "Move to Space", action: nil, keyEquivalent: "")
         let sub = NSMenu()
         for (i, s) in browser.spaces.enumerated() where i != browser.activeSpaceIndex {
@@ -413,7 +431,61 @@ final class TabRow: NSView {
         NSPasteboard.general.setString(tab.url?.absoluteString ?? "", forType: .string)
     }
     @objc private func unload() { browser.discard(tab) }
+    @objc private func removeFromFolder() { tab.folder = nil; browser.sidebar.rebuild(); browser.scheduleSave() }
     @objc private func moveTo(_ sender: NSMenuItem) { browser.move(tab, toSpace: sender.tag) }
+}
+
+/// A pinned folder header: disclosure chevron, folder icon and name. Click to fold.
+final class FolderRow: NSView {
+    private let action: () -> Void
+    private let hoverColor: NSColor
+    private let style: UIStyle
+    private var hovering = false {
+        didSet { style.animate { [self] in layer?.backgroundColor = hovering ? hoverColor.withAlphaComponent(0.08).cgColor : nil } }
+    }
+
+    init(title: String, open: Bool, style: UIStyle, theme: ResolvedTheme, action: @escaping () -> Void) {
+        self.action = action
+        self.hoverColor = theme.foreground
+        self.style = style
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = style.rowRadius
+        layer?.cornerCurve = .continuous
+        heightAnchor.constraint(equalToConstant: style.rowHeight).isActive = true
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: style.font.pointSize, weight: .medium)
+        let chevron = NSImageView(image: NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)!
+            .withSymbolConfiguration(.init(pointSize: max(style.font.pointSize - 4, 8), weight: .bold))!)
+        chevron.contentTintColor = theme.secondaryForeground
+        let icon = NSImageView(image: NSImage(systemSymbolName: open ? "folder" : "folder.fill", accessibilityDescription: nil)!
+            .withSymbolConfiguration(symbolConfig)!)
+        icon.contentTintColor = theme.secondaryForeground
+        let l = NSTextField(labelWithString: title)
+        l.font = style.font
+        l.textColor = theme.foreground
+        l.lineBreakMode = .byTruncatingTail
+        l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for v in [chevron, icon, l] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        let inset = ((style.rowHeight - style.iconSize) / 2).rounded()
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset + 2),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: style.iconSize),
+            l.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            l.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevron.leadingAnchor.constraint(greaterThanOrEqualTo: l.trailingAnchor, constant: 6),
+            chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset - 2),
+            chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setAccessibilityRole(.disclosureTriangle)
+        setAccessibilityLabel(title)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseDown(with event: NSEvent) { action() }
+    override var mouseDownCanMoveWindow: Bool { false }
 }
 
 /// "New Tab" row above the Today tabs.
