@@ -203,7 +203,9 @@ final class UserCSSInjector {
     func configure(_ c: Config, base: URL) {
         files = UserCSS.sources(from: c, base: base)
         latency = max(0, c.duration("user-css-watch-latency"))
-        pollInterval = max(0, c.duration("user-css-poll-interval"))
+        // 0 disables; anything else is at least 0.5s so a typo like 1ms can't spin the CPU.
+        let poll = c.duration("user-css-poll-interval")
+        pollInterval = poll > 0 ? max(poll, 0.5) : 0
         let paths = Set(([files.all].compactMap { $0 } + files.sites.map(\.file)).map(\.path))
         reported = reported.intersection(paths)
         refresh()

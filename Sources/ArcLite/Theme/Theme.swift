@@ -107,7 +107,8 @@ final class WallpaperWatcher {
         colorsWanted = colors
         guard enabled else { return }
         if interval > 0 {
-            timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in self?.check() }
+            // A tiny interval would read the wallpaper file in a busy loop.
+            timer = Timer.scheduledTimer(withTimeInterval: max(interval, 1), repeats: true) { [weak self] _ in self?.check() }
         }
         if colorsChanged { lastKey = "" }
         check()

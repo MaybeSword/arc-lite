@@ -134,9 +134,9 @@ final class ConfigManager {
 }
 
 enum Log {
+    /// Read on every write, so a log-file change applies at once (no restart).
     static var url: URL {
-        ConfigValue.expandPath(ConfigManager.shared.config.string("log-file").isEmpty
-            ? "~/Library/Logs/ArcLite/arclite.log" : ConfigManager.shared.config.string("log-file"))
+        ConfigManager.shared.config.path("log-file") ?? ConfigValue.expandPath(Schema.byKey["log-file"]?.defaults.first ?? "~/Library/Logs/ArcLite/arclite.log")
     }
 
     static func write(_ message: String) {

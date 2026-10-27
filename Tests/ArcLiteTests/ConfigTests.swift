@@ -208,4 +208,25 @@ final class ConfigTests: XCTestCase {
         let (_, d) = load("= 5\n")
         XCTAssertEqual(d.first?.message, "missing key before =")
     }
+
+    func testLogFileAppliesLiveAndIsRelativeToConfigFolder() {
+        XCTAssertFalse(Schema.byKey["log-file"]!.needsRestart, "Log reads log-file on every write")
+        let saved = ConfigManager.overridePath
+        defer { ConfigManager.overridePath = saved }
+        ConfigManager.overridePath = dir.appendingPathComponent("config")
+        let (c, _) = load("log-file = logs/a.log\n")
+        XCTAssertEqual(c.path("log-file")?.path, dir.appendingPathComponent("logs/a.log").path)
+    }
+
+    func testFormerlyHardCodedValuesAreOptions() {
+        let (c, d) = load("command-bar-max-results = 12\nzoom-step = 0.25\nzoom-min = 0.5\nzoom-max = 5\n"
+                          + "sidebar-auto-hide-trigger-width = 20\nclosed-tab-history = 0\n")
+        XCTAssertTrue(d.isEmpty, "\(d)")
+        XCTAssertEqual(UIStyle(config: c).commandBarMaxResults, 12)
+        XCTAssertEqual(c.double("zoom-step"), 0.25)
+        XCTAssertEqual(c.int("closed-tab-history"), 0)
+        XCTAssertEqual(UIStyle(config: .defaults).commandBarMaxResults, 8)
+        XCTAssertEqual(Config.defaults.double("zoom-max"), 3)
+        XCTAssertEqual(Config.defaults.int("sidebar-auto-hide-trigger-width"), 6)
+    }
 }

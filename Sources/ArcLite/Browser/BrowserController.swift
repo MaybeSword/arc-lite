@@ -194,7 +194,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
             guard let self, self.config.bool("sidebar-auto-hide"), e.window == self.window else { return e }
             let x = e.locationInWindow.x, w = self.root.bounds.width, sw = CGFloat(self.config.int("sidebar-width"))
             let right = self.config.string("sidebar-position") == "right"
-            let atEdge = right ? x >= w - 6 : x <= 6
+            let edge = CGFloat(self.config.int("sidebar-auto-hide-trigger-width"))
+            let atEdge = right ? x >= w - edge : x <= edge
             let inside = right ? x >= w - sw : x <= sw
             if atEdge && !self.sidebarShown { self.setSidebar(shown: true) }
             else if !inside && self.sidebarShown && self.sidebar.address.currentEditor() == nil { self.setSidebar(shown: false) }
@@ -260,8 +261,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         case "pin-tab": if let t = activeTab { togglePin(t) }
         case "reload-config": ConfigManager.shared.reload(manual: true)
         case "open-config": ConfigManager.shared.openInEditor()
-        case "zoom-in": wv?.pageZoom = min((wv?.pageZoom ?? 1) + 0.1, 3)
-        case "zoom-out": wv?.pageZoom = max((wv?.pageZoom ?? 1) - 0.1, 0.3)
+        case "zoom-in": wv?.pageZoom = min((wv?.pageZoom ?? 1) + config.cgFloat("zoom-step"), config.cgFloat("zoom-max"))
+        case "zoom-out": wv?.pageZoom = max((wv?.pageZoom ?? 1) - config.cgFloat("zoom-step"), config.cgFloat("zoom-min"))
         case "zoom-reset": wv?.pageZoom = 1
         case "copy-url":
             if let u = activeTab?.url {
@@ -403,7 +404,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
             tab.url = tab.pinnedURL ?? tab.url
             if sp.activeTabID == tab.id { sp.activeTabID = sp.today.last?.id }
         } else {
-            if let u = tab.url { closedTabs.append((u, spaces.firstIndex { $0 === sp } ?? 0)) }
+            let keep = config.int("closed-tab-history")
+            if let u = tab.url, keep > 0 { closedTabs.append((u, spaces.firstIndex { $0 === sp } ?? 0)) }
+            if closedTabs.count > keep { closedTabs.removeFirst(closedTabs.count - keep) }
             let order = sp.pinned + sp.today.reversed()
             let idx = order.firstIndex { $0 === tab } ?? 0
             sp.today.removeAll { $0 === tab }
