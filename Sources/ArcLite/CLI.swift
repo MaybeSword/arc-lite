@@ -1,0 +1,50 @@
+import Foundation
+
+enum CLI {
+    /// Handles CLI flags. Returns an exit code, or nil to launch the app.
+    static func run(_ args: [String]) -> Int32? {
+        func out(_ s: String) { FileHandle.standardOutput.write(s.data(using: .utf8)!) }
+        func err(_ s: String) { FileHandle.standardError.write(s.data(using: .utf8)!) }
+        switch args.first {
+        case "--show-config":
+            let parsed = ConfigParser.parse(file: ConfigManager.configFile)
+            let (cfg, diags) = Config.build(entries: parsed.entries, previous: .defaults)
+            for d in parsed.diagnostics + diags { err("warning: \(d)\n") }
+            out("# Effective config (defaults + \(ConfigManager.configFile.path))\n" + cfg.render())
+            return 0
+        case "--validate-config":
+            let file = ConfigManager.configFile
+            let parsed = ConfigParser.parse(file: file)
+            let (_, diags) = Config.build(entries: parsed.entries, previous: .defaults)
+            let all = parsed.diagnostics + diags
+            if all.isEmpty {
+                out("\(file.path): OK (\(parsed.entries.count) setting(s) in \(parsed.files.count) file(s))\n")
+                return 0
+            }
+            for d in all { err("\(d)\n") }
+            return 1
+        case "--list-options":
+            out(Config.optionList()); return 0
+        case "--default-config":
+            out(Config.defaultFileText()); return 0
+        case "--gen-docs":
+            out(Config.markdownDocs()); return 0
+        case "--help", "-h":
+            out("""
+            ArcLite — a small Arc-style browser configured by one text file.
+
+              --show-config       print the effective config
+              --validate-config   check the config file; exit 0 if valid, 1 if not
+              --list-options      print every option with its description
+              --default-config    print the commented default config
+              --gen-docs          print docs/config.md
+              --config PATH       use another config file
+            Config: \(ConfigManager.configFile.path)
+
+            """)
+            return 0
+        default:
+            return nil
+        }
+    }
+}

@@ -1,0 +1,93 @@
+import AppKit
+import CryptoKit
+import WebKit
+
+/// A Space as defined by config (or imported from Arc).
+struct SpaceSpec: Codable, Equatable {
+    var name: String
+    /// nil = auto (wallpaper accent).
+    var colorHex: String?
+    var emoji: String
+
+    var color: NSColor? { colorHex.flatMap(ConfigValue.color) }
+
+    static func parse(_ v: String) -> SpaceSpec {
+        let p = v.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        let c = p.count > 1 && p[1] != "auto" && !p[1].isEmpty ? p[1] : nil
+        return SpaceSpec(name: p[0], colorHex: c, emoji: p.count > 2 && !p[2].isEmpty ? p[2] : String(p[0].prefix(1)))
+    }
+
+    /// A stable UUID per Space name: the identity of its separate website data store.
+    var dataStoreID: UUID {
+        let d = Array(SHA256.hash(data: Data("arclite.space.\(name)".utf8)))
+        var b = Array(d.prefix(16))
+        b[6] = (b[6] & 0x0f) | 0x50; b[8] = (b[8] & 0x3f) | 0x80
+        return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
+    }
+}
+
+final class Tab {
+    let id = UUID()
+    var url: URL?
+    var title: String
+    var pinned: Bool
+    /// Where a pinned tab returns when it is closed (Arc behavior).
+    var pinnedURL: URL?
+    var webView: WKWebView?
+    var lastActive: Date
+    var frozen = false
+    var favicon: NSImage?
+    var observations: [NSKeyValueObservation] = []
+
+    init(url: URL?, title: String = "", pinned: Bool = false, lastActive: Date = Date()) {
+        self.url = url
+        self.title = title
+        self.pinned = pinned
+        self.pinnedURL = pinned ? url : nil
+        self.lastActive = lastActive
+    }
+
+    var displayTitle: String {
+        if !title.isEmpty { return title }
+        return url?.host ?? url?.absoluteString ?? "New Tab"
+    }
+}
+
+final class Space {
+    var spec: SpaceSpec
+    var pinned: [Tab] = []
+    var today: [Tab] = []
+    var activeTabID: UUID?
+
+    init(spec: SpaceSpec) { self.spec = spec }
+
+    var allTabs: [Tab] { pinned + today }
+    var activeTab: Tab? { allTabs.first { $0.id == activeTabID } }
+}
+
+/// What is saved between launches (~/Library/Application Support/ArcLite/state.json).
+struct SavedState: Codable {
+    struct SavedTab: Codable { var url: String; var title: String; var pinnedURL: String?; var lastActive: Date? }
+    struct SavedSpace: Codable { var pinned: [SavedTab]; var today: [SavedTab]; var activeIndex: Int? }
+    var spaces: [String: SavedSpace] = [:]
+    var activeSpace: String?
+    /// Spaces created by Arc import (config spaces always come first).
+    var extraSpaces: [SpaceSpec] = []
+
+    static var url: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ArcLite")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("state.json")
+    }
+
+    static func load() -> SavedState {
+        guard let d = try? Data(contentsOf: url) else { return SavedState() }
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        return (try? dec.decode(SavedState.self, from: d)) ?? SavedState()
+    }
+
+    func save() {
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = .prettyPrinted
+        if let d = try? enc.encode(self) { try? d.write(to: Self.url, options: .atomic) }
+    }
+}

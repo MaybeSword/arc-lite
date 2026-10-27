@@ -1,0 +1,322 @@
+import AppKit
+
+/// Parsing helpers for typed values. Shared by validation and the typed accessors.
+enum ConfigValue {
+    static func bool(_ v: String) -> Bool? {
+        switch v.lowercased() {
+        case "true", "yes", "on", "1": return true
+        case "false", "no", "off", "0": return false
+        default: return nil
+        }
+    }
+
+    /// Seconds. "90s", "15m", "1h30m", "2d", "0".
+    static func duration(_ v: String) -> TimeInterval? {
+        let s = v.lowercased().replacingOccurrences(of: " ", with: "")
+        if s == "0" { return 0 }
+        if let plain = Double(s) { return plain }
+        var total: TimeInterval = 0, num = "", any = false
+        for ch in s {
+            if ch.isNumber || ch == "." { num.append(ch); continue }
+            guard let n = Double(num) else { return nil }
+            switch ch {
+            case "s": total += n
+            case "m": total += n * 60
+            case "h": total += n * 3600
+            case "d": total += n * 86400
+            default: return nil
+            }
+            num = ""; any = true
+        }
+        return any && num.isEmpty ? total : nil
+    }
+
+    static func rgba(_ v: String) -> (CGFloat, CGFloat, CGFloat, CGFloat)? {
+        var h = v.trimmingCharacters(in: .whitespaces)
+        guard h.hasPrefix("#") else { return nil }
+        h.removeFirst()
+        if h.count == 3 { h = h.map { "\($0)\($0)" }.joined() }
+        guard h.count == 6 || h.count == 8, let n = UInt64(h, radix: 16) else { return nil }
+        let c = h.count == 6 ? (n << 8) | 0xff : n
+        return (CGFloat((c >> 24) & 0xff) / 255, CGFloat((c >> 16) & 0xff) / 255,
+                CGFloat((c >> 8) & 0xff) / 255, CGFloat(c & 0xff) / 255)
+    }
+
+    static func color(_ v: String) -> NSColor? {
+        rgba(v).map { NSColor(srgbRed: $0.0, green: $0.1, blue: $0.2, alpha: $0.3) }
+    }
+
+    static func expandPath(_ p: String, relativeTo base: URL? = nil) -> URL {
+        let expanded = (p as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") { return URL(fileURLWithPath: expanded) }
+        return (base ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).appendingPathComponent(expanded)
+    }
+}
+
+struct Diagnostic: CustomStringConvertible {
+    let file: URL?
+    let line: Int
+    let message: String
+    var description: String {
+        let name = file.map { $0.path.replacingOccurrences(of: NSHomeDirectory(), with: "~") } ?? "config"
+        return line > 0 ? "\(name):\(line): \(message)" : "\(name): \(message)"
+    }
+}
+
+/// One `key = value` the user wrote, with where it came from.
+struct Entry {
+    let key: String
+    let value: String
+    let file: URL
+    let line: Int
+}
+
+enum ConfigParser {
+    /// Reads `file` and everything it includes with `config-file`, in order.
+    static func parse(file: URL) -> (entries: [Entry], diagnostics: [Diagnostic], files: [URL]) {
+        var entries: [Entry] = [], diags: [Diagnostic] = [], files: [URL] = []
+        var visiting = Set<String>()
+
+        func load(_ url: URL, optional: Bool, from: (URL, Int)?) {
+            let path = url.standardizedFileURL.path
+            files.append(url.standardizedFileURL)
+            if visiting.contains(path) {
+                diags.append(Diagnostic(file: from?.0, line: from?.1 ?? 0, message: "config-file \(path) includes itself; skipped"))
+                return
+            }
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+                if !optional && from != nil {
+                    diags.append(Diagnostic(file: from?.0, line: from?.1 ?? 0, message: "config-file \(path) could not be read"))
+                }
+                return
+            }
+            visiting.insert(path)
+            defer { visiting.remove(path) }
+            for (i, rawLine) in text.components(separatedBy: .newlines).enumerated() {
+                let line = rawLine.trimmingCharacters(in: .whitespaces)
+                if line.isEmpty || line.hasPrefix("#") { continue }
+                guard let eq = line.firstIndex(of: "=") else {
+                    diags.append(Diagnostic(file: url, line: i + 1, message: "expected key = value, got \"\(line)\""))
+                    continue
+                }
+                let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+                var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+                if value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") { value = String(value.dropFirst().dropLast()) }
+                guard let def = Schema.byKey[key] else {
+                    diags.append(Diagnostic(file: url, line: i + 1, message: "unknown key \"\(key)\"" + suggestion(for: key)))
+                    continue
+                }
+                if def.key == "config-file" {
+                    if value.isEmpty { continue }
+                    let opt = value.hasPrefix("?")
+                    let p = opt ? String(value.dropFirst()) : value
+                    load(ConfigValue.expandPath(p, relativeTo: url.deletingLastPathComponent()), optional: opt, from: (url, i + 1))
+                    continue
+                }
+                entries.append(Entry(key: key, value: value, file: url, line: i + 1))
+            }
+        }
+        load(file, optional: true, from: nil)
+        return (entries, diags, files)
+    }
+
+    private static func suggestion(for key: String) -> String {
+        let best = Schema.options.map { ($0.key, distance($0.key, key)) }.min { $0.1 < $1.1 }
+        if let best, best.1 <= 3 { return " (did you mean \(best.0)?)" }
+        return ""
+    }
+
+    private static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        var row = Array(0...b.count)
+        for i in 1...max(a.count, 1) where !a.isEmpty {
+            var prev = row[0]; row[0] = i
+            for j in 1...max(b.count, 1) where !b.isEmpty {
+                let tmp = row[j]
+                row[j] = min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] == b[j - 1] ? 0 : 1))
+                prev = tmp
+            }
+        }
+        return row[b.count]
+    }
+}
+
+/// The effective configuration: defaults overlaid with valid user values.
+struct Config: Equatable {
+    /// key -> values. Single-valued keys have zero or one value.
+    private(set) var values: [String: [String]]
+
+    static let defaults = Config(values: Dictionary(uniqueKeysWithValues: Schema.options.map { ($0.key, $0.defaults) }))
+
+    /// Builds a config from parsed entries. Invalid values keep `previous`'s value (the last good one).
+    static func build(entries: [Entry], previous: Config) -> (Config, [Diagnostic]) {
+        var cfg = Config.defaults
+        var diags: [Diagnostic] = []
+        var touchedRepeatable = Set<String>()
+        for e in entries {
+            guard let def = Schema.byKey[e.key] else { continue }
+            if def.repeatable {
+                if !touchedRepeatable.contains(e.key) {
+                    touchedRepeatable.insert(e.key)
+                    if !def.appendsToDefaults { cfg.values[e.key] = [] }
+                }
+                if e.value.isEmpty || e.value == "clear" { cfg.values[e.key] = []; continue }
+                if let err = def.kind.validate(e.value) {
+                    diags.append(Diagnostic(file: e.file, line: e.line, message: "\(e.key): \(err); ignored"))
+                    continue
+                }
+                cfg.values[e.key, default: []].append(e.value)
+            } else {
+                if e.value.isEmpty { cfg.values[e.key] = def.defaults; continue }
+                if let err = def.kind.validate(e.value) {
+                    let kept = previous.values[e.key]?.first ?? "(default)"
+                    diags.append(Diagnostic(file: e.file, line: e.line, message: "\(e.key): \(err); keeping \(kept)"))
+                    cfg.values[e.key] = previous.values[e.key] ?? def.defaults
+                    continue
+                }
+                cfg.values[e.key] = [e.value]
+            }
+        }
+        return (cfg, diags)
+    }
+
+    mutating func set(_ key: String, _ value: String) { values[key] = [value] }
+
+    // MARK: typed accessors (values are already validated)
+
+    func all(_ key: String) -> [String] { values[key] ?? [] }
+    func string(_ key: String) -> String { values[key]?.first ?? "" }
+    func bool(_ key: String) -> Bool { ConfigValue.bool(string(key)) ?? false }
+    func int(_ key: String) -> Int { Int(string(key)) ?? 0 }
+    func double(_ key: String) -> Double { Double(string(key)) ?? 0 }
+    func cgFloat(_ key: String) -> CGFloat { CGFloat(double(key)) }
+    func duration(_ key: String) -> TimeInterval { ConfigValue.duration(string(key)) ?? 0 }
+    func color(_ key: String) -> NSColor? { ConfigValue.color(string(key)) }
+    func path(_ key: String) -> URL? {
+        let s = string(key)
+        return s.isEmpty ? nil : ConfigValue.expandPath(s, relativeTo: ConfigManager.configDirectory)
+    }
+
+    /// Keys whose effective value differs between two configs.
+    func changedKeys(from other: Config) -> Set<String> {
+        Set(Schema.options.map(\.key).filter { values[$0] != other.values[$0] })
+    }
+
+    // MARK: generated text
+
+    /// `--show-config`
+    func render() -> String {
+        var out: [String] = []
+        for def in Schema.options where def.key != "config-file" {
+            let vs = all(def.key)
+            if vs.isEmpty { out.append("\(def.key) =") }
+            for v in vs { out.append("\(def.key) = \(v)") }
+        }
+        return out.joined(separator: "\n") + "\n"
+    }
+
+    /// The file written on first launch: every option present and commented out.
+    static func defaultFileText() -> String {
+        var out = """
+        # ArcLite configuration
+        #
+        # One "key = value" per line. Lines starting with # are comments.
+        # Every option is listed below, commented out, with its default value.
+        # Uncomment a line and change it; the browser applies it as soon as you save.
+        # Some keys (keybind, space, search-engine, site-css, tab-freeze-exclude) can repeat.
+        # An empty value resets a key to its default. Run `ArcLite --list-options` for help.
+        # Full docs: docs/config.md in the ArcLite repo.
+
+        """
+        for cat in Schema.categories {
+            out += "\n# ─── \(cat) " + String(repeating: "─", count: max(0, 60 - cat.count)) + "\n"
+            for def in Schema.options where def.category == cat {
+                out += "\n# \(def.description)\n"
+                out += "# Type: \(def.kind.typeName)" + (def.needsRestart ? " · needs restart" : "") + "\n"
+                if def.defaults.isEmpty { out += "# \(def.key) =\n" }
+                for v in def.defaults { out += "# \(def.key) = \(v)\n" }
+            }
+        }
+        return out
+    }
+
+    /// `--list-options`
+    static func optionList() -> String {
+        Schema.options.map { def in
+            var s = "\(def.key)  [\(def.kind.typeName)]" + (def.repeatable ? " repeatable" : "") + (def.needsRestart ? " (restart)" : "")
+            s += "\n    \(def.description)"
+            s += "\n    default: " + (def.defaults.isEmpty ? "(unset)" : def.defaults.joined(separator: " | "))
+            return s
+        }.joined(separator: "\n\n") + "\n"
+    }
+
+    /// docs/config.md
+    static func markdownDocs() -> String {
+        var out = """
+        # ArcLite configuration
+
+        > Generated from `Sources/ArcLite/Config/Schema.swift` by `ArcLite --gen-docs`. Do not edit by hand.
+
+        ArcLite reads one plain text file, `~/.config/arclite/config` (or `$XDG_CONFIG_HOME/arclite/config`).
+        It is created on first launch with every option commented out. A missing or empty file gives a fully working browser.
+
+        ## Syntax
+
+        - One `key = value` per line. Lines starting with `#` are comments; blank lines are ignored.
+        - Values may be wrapped in double quotes. An empty value (`key =`) resets the key to its default.
+        - `config-file = path` includes another file at that point. Relative paths are relative to the including file. `?path` makes it optional.
+        - Repeatable keys (`keybind`, `space`, `search-engine`, `site-css`, `tab-freeze-exclude`):
+          - `keybind` **adds** to the default bindings. `keybind = cmd+t=unbind` removes one; `keybind = clear` removes all.
+          - The others **replace** their defaults as soon as you write one line. `key =` (empty) clears the list.
+        - Later lines win over earlier lines; included files act as if pasted at the include point.
+
+        ## Reloading and errors
+
+        - The file and all included files are watched (FSEvents). Saving applies changes live.
+        - The `reload-config` action (default `cmd+shift+,`) and the command bar entry **Reload Config** reload by hand.
+        - A bad line never crashes the browser. Unknown keys are skipped; bad values keep the last good value.
+          A small notice at the bottom of the window names the file, line and problem, and the same text goes to the log file.
+        - Options marked **restart** take effect on the next launch; the notice says so when you change one.
+
+        ## Command line
+
+        | Flag | Does |
+        |---|---|
+        | `--show-config` | Print the effective config (defaults + your file) |
+        | `--validate-config` | Check the file. Exit 0 if valid, 1 with `file:line: problem` lines if not |
+        | `--list-options` | Print every key with its type, default and description |
+        | `--default-config` | Print the commented default file |
+        | `--gen-docs` | Print this document |
+        | `--config PATH` | Use another config file |
+
+        ## Priority rules
+
+        Highest wins:
+
+        1. **Explicit keys** in your config: `accent-color`, `foreground-color`, `window-tint-color`, a Space's own `#color`.
+        2. **Theme file** (`theme = name` → `~/.config/arclite/themes/name`), which may set `accent-color`, `foreground-color`, `window-tint-color`, `wallpaper-theme-mode`.
+        3. **Wallpaper palette** (`theme = wallpaper`): dominant color → window tint; accents → accent color and `auto` Space colors (Space *n* takes accent *n*).
+        4. **System**: macOS accent color and light/dark setting.
+
+        Light or dark: `wallpaper-theme-mode = light|dark` forces it; `auto` uses the theme file, then wallpaper brightness, then the system.
+
+        Text readability always wins over color choice: any text color (including a manual `foreground-color` or an accent used for text) is lightened or darkened until it reaches `min-text-contrast` against the computed sidebar background.
+
+        Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen or discarded. Pinned tabs are frozen and discarded like others but never archived.
+
+        ## Options
+
+        """
+        for cat in Schema.categories {
+            out += "\n### \(cat)\n\n| Key | Type | Default | Description |\n|---|---|---|---|\n"
+            for def in Schema.options where def.category == cat {
+                let d = def.defaults.isEmpty ? "*(unset)*" : def.defaults.map { "`\($0)`" }.joined(separator: "<br>")
+                var desc = def.description.replacingOccurrences(of: "|", with: "\\|")
+                if def.repeatable { desc += " *Repeatable.*" }
+                if def.needsRestart { desc += " **Restart.**" }
+                out += "| `\(def.key)` | \(def.kind.typeName.replacingOccurrences(of: "|", with: "\\|")) | \(d) | \(desc) |\n"
+            }
+        }
+        return out
+    }
+}

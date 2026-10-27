@@ -1,0 +1,72 @@
+import AppKit
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var browser: BrowserController!
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let cm = ConfigManager.shared
+        cm.ensureDefaultFile()
+        let diags = cm.reload()
+        Log.write("launch: config \(ConfigManager.configFile.path), \(diags.count) problem(s)")
+        buildMenu()
+        browser = BrowserController()
+        browser.showWindow()
+        // Notices from the first load were sent before the window existed.
+        if let first = diags.first {
+            browser.showNotice(diags.count == 1 ? first.description : "\(first.description) (+\(diags.count - 1) more, see log)")
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { browser.showWindow() }
+        return true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for u in urls { browser.openTab(url: u) }
+    }
+
+    private func buildMenu() {
+        let main = NSMenu()
+        func sub(_ title: String, _ items: [NSMenuItem]) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let m = NSMenu(title: title)
+            items.forEach(m.addItem)
+            item.submenu = m
+            main.addItem(item)
+        }
+        func item(_ t: String, _ a: Selector?, _ k: String = "", _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: k)
+            i.keyEquivalentModifierMask = mods
+            return i
+        }
+        let openConfig = item("Open Config", #selector(openConfig))
+        openConfig.target = self
+        let reloadConfig = item("Reload Config", #selector(reloadConfig))
+        reloadConfig.target = self
+        sub("ArcLite", [
+            item("About ArcLite", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            .separator(), openConfig, reloadConfig, .separator(),
+            item("Hide ArcLite", #selector(NSApplication.hide(_:)), "h"),
+            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            item("Show All", #selector(NSApplication.unhideAllApplications(_:))),
+            .separator(),
+            item("Quit ArcLite", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        sub("Edit", [
+            item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"), item("Select All", #selector(NSText.selectAll(_:)), "a"),
+        ])
+        sub("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Zoom", #selector(NSWindow.performZoom(_:))),
+            item("Toggle Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+        ])
+        NSApp.mainMenu = main
+    }
+
+    @objc private func openConfig() { ConfigManager.shared.openInEditor() }
+    @objc private func reloadConfig() { ConfigManager.shared.reload(manual: true) }
+}

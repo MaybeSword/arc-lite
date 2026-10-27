@@ -1,0 +1,279 @@
+import Foundation
+
+/// The value type of a config option. Validation, the generated default file and the docs all read this.
+enum OptionKind {
+    case string
+    case bool
+    case int(ClosedRange<Int>)
+    case double(ClosedRange<Double>)
+    /// `#rgb`, `#rrggbb` or `#rrggbbaa`. Empty means "unset" (fall back to the next source in the priority chain).
+    case color
+    /// `90s`, `15m`, `1h30m`, `2d`. `0` disables.
+    case duration
+    case choice([String])
+    case path
+    /// A compound value with its own validator (keybind, space, site-css, search-engine).
+    case custom(String, (String) -> String?)
+
+    var typeName: String {
+        switch self {
+        case .string: return "string"
+        case .bool: return "bool"
+        case .int(let r): return "integer \(r.lowerBound)...\(r.upperBound)"
+        case .double(let r): return "number \(fmt(r.lowerBound))...\(fmt(r.upperBound))"
+        case .color: return "color (#rrggbb)"
+        case .duration: return "duration (e.g. 90s, 15m, 1h)"
+        case .choice(let c): return c.joined(separator: " | ")
+        case .path: return "path"
+        case .custom(let name, _): return name
+        }
+    }
+
+    /// Returns an error message, or nil when the value is valid.
+    func validate(_ v: String) -> String? {
+        switch self {
+        case .string, .path: return nil
+        case .bool: return ConfigValue.bool(v) == nil ? "expected true or false, got \"\(v)\"" : nil
+        case .int(let r):
+            guard let i = Int(v) else { return "expected an integer, got \"\(v)\"" }
+            return r.contains(i) ? nil : "\(i) is out of range \(r.lowerBound)...\(r.upperBound)"
+        case .double(let r):
+            guard let d = Double(v) else { return "expected a number, got \"\(v)\"" }
+            return r.contains(d) ? nil : "\(fmt(d)) is out of range \(fmt(r.lowerBound))...\(fmt(r.upperBound))"
+        case .color:
+            if v.isEmpty { return nil }
+            return ConfigValue.rgba(v) == nil ? "expected a color like #7aa2f7, got \"\(v)\"" : nil
+        case .duration: return ConfigValue.duration(v) == nil ? "expected a duration like 15m, got \"\(v)\"" : nil
+        case .choice(let c): return c.contains(v) ? nil : "expected one of \(c.joined(separator: ", ")), got \"\(v)\""
+        case .custom(_, let f): return f(v)
+        }
+    }
+}
+
+private func fmt(_ d: Double) -> String { d == d.rounded() ? String(Int(d)) : String(d) }
+
+struct OptionDef {
+    let key: String
+    let kind: OptionKind
+    /// Default values. Empty array = unset. Repeatable options can have several.
+    let defaults: [String]
+    let description: String
+    let category: String
+    var repeatable = false
+    /// For repeatable options: true = user values add to the defaults (`clear` empties the list),
+    /// false = any user value replaces the defaults.
+    var appendsToDefaults = false
+    var needsRestart = false
+}
+
+/// The single source of truth for every option. Parser, validation, the default config file,
+/// `--list-options` and docs/config.md are all generated from this list.
+enum Schema {
+    static let actions = [
+        "new-tab", "close-tab", "reopen-closed-tab", "reload", "hard-reload", "back", "forward",
+        "focus-address", "command-bar", "toggle-sidebar", "next-tab", "previous-tab",
+        "next-space", "previous-space", "goto-space:N", "pin-tab", "reload-config", "open-config",
+        "zoom-in", "zoom-out", "zoom-reset", "copy-url", "import-arc", "find",
+        "unbind",
+    ]
+
+    static let materials = ["sidebar", "hudWindow", "underWindowBackground", "windowBackground",
+                            "contentBackground", "headerView", "menu", "popover", "titlebar",
+                            "sheet", "fullScreenUI", "toolTip", "selection", "headerView"]
+        .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+
+    static let options: [OptionDef] = [
+        // General
+        OptionDef(key: "config-file", kind: .path, defaults: [],
+                  description: "Load another config file. Relative paths are relative to this file. Prefix with ? to make it optional.",
+                  category: "General", repeatable: true),
+        OptionDef(key: "startup-url", kind: .string, defaults: [],
+                  description: "Page opened at launch. Empty restores the previous session only.",
+                  category: "General"),
+        OptionDef(key: "new-tab-url", kind: .string, defaults: [],
+                  description: "Page a new tab opens. Empty opens the command bar instead (Arc style).",
+                  category: "General"),
+        OptionDef(key: "restore-session", kind: .bool, defaults: ["true"],
+                  description: "Restore Today tabs from the last session.",
+                  category: "General"),
+        OptionDef(key: "search-engine", kind: .custom("[keyword,]url-template with {query}", validateSearchEngine),
+                  defaults: ["https://www.google.com/search?q={query}",
+                             "ddg,https://duckduckgo.com/?q={query}",
+                             "gh,https://github.com/search?q={query}",
+                             "yt,https://www.youtube.com/results?search_query={query}"],
+                  description: "Search engines. The first one without a keyword is the default; \"ddg rust\" uses the ddg keyword.",
+                  category: "General", repeatable: true),
+        OptionDef(key: "arc-import-path", kind: .path,
+                  defaults: ["~/Library/Application Support/Arc/StorableSidebar.json"],
+                  description: "Arc sidebar file read by the import-arc command (Spaces and pinned tabs).",
+                  category: "General"),
+        OptionDef(key: "log-file", kind: .path, defaults: ["~/Library/Logs/ArcLite/arclite.log"],
+                  description: "Where config problems and other notices are logged.",
+                  category: "General", needsRestart: true),
+        OptionDef(key: "notice-duration", kind: .duration, defaults: ["6s"],
+                  description: "How long the small notice at the bottom of the window stays.",
+                  category: "General"),
+
+        // Theme
+        OptionDef(key: "theme", kind: .string, defaults: ["wallpaper"],
+                  description: "wallpaper = colors from the desktop picture, none = system colors, anything else = a file in ~/.config/arclite/themes/.",
+                  category: "Theme"),
+        OptionDef(key: "wallpaper-theme-mode", kind: .choice(["auto", "light", "dark"]), defaults: ["auto"],
+                  description: "Light or dark UI. auto picks from the wallpaper brightness (or the system setting when theme = none).",
+                  category: "Theme"),
+        OptionDef(key: "wallpaper-palette-colors", kind: .int(1...4), defaults: ["3"],
+                  description: "Number of accent colors taken from the wallpaper (besides the dominant color).",
+                  category: "Theme"),
+        OptionDef(key: "wallpaper-poll-interval", kind: .duration, defaults: ["5s"],
+                  description: "How often to check whether the wallpaper changed. 0 checks only on Space and screen changes.",
+                  category: "Theme"),
+        OptionDef(key: "accent-color", kind: .color, defaults: [],
+                  description: "Accent color. Overrides the wallpaper and theme accent.",
+                  category: "Theme"),
+        OptionDef(key: "foreground-color", kind: .color, defaults: [],
+                  description: "Sidebar text color. Overrides the computed one (contrast is still enforced).",
+                  category: "Theme"),
+        OptionDef(key: "window-tint-color", kind: .color, defaults: [],
+                  description: "Color laid over the glass. Overrides the wallpaper dominant color.",
+                  category: "Theme"),
+        OptionDef(key: "window-tint-opacity", kind: .double(0...1), defaults: ["0.22"],
+                  description: "Strength of the tint over the glass.",
+                  category: "Theme"),
+        OptionDef(key: "space-tint-opacity", kind: .double(0...1), defaults: ["0.12"],
+                  description: "Strength of the active Space color over the sidebar.",
+                  category: "Theme"),
+        OptionDef(key: "min-text-contrast", kind: .double(1...21), defaults: ["4.5"],
+                  description: "Minimum WCAG contrast ratio for sidebar text. Colors are adjusted until they reach it.",
+                  category: "Theme"),
+
+        // Glass
+        OptionDef(key: "window-glass-material", kind: .choice(materials), defaults: ["sidebar"],
+                  description: "NSVisualEffectView material behind the sidebar and window.",
+                  category: "Glass"),
+        OptionDef(key: "window-glass-opacity", kind: .double(0...1), defaults: ["1.0"],
+                  description: "Opacity of the glass. Lower values show more of the desktop.",
+                  category: "Glass"),
+        OptionDef(key: "window-glass-blur", kind: .int(0...100), defaults: ["0"],
+                  description: "Extra background blur radius for the see-through part (used when window-glass-opacity < 1). 0 = off.",
+                  category: "Glass"),
+        OptionDef(key: "window-glass-blending", kind: .choice(["behindWindow", "withinWindow"]), defaults: ["behindWindow"],
+                  description: "Blur what is behind the window (desktop) or only the window's own content.",
+                  category: "Glass"),
+        OptionDef(key: "page-corner-radius", kind: .double(0...40), defaults: ["10"],
+                  description: "Corner radius of the web page area.",
+                  category: "Glass"),
+        OptionDef(key: "page-inset", kind: .double(0...40), defaults: ["8"],
+                  description: "Gap between the web page and the window edge, showing the glass around it.",
+                  category: "Glass"),
+        OptionDef(key: "webview-transparent", kind: .bool, defaults: ["false"],
+                  description: "Let pages without a background show the glass through them.",
+                  category: "Glass"),
+
+        // Sidebar
+        OptionDef(key: "sidebar-width", kind: .int(160...600), defaults: ["260"],
+                  description: "Sidebar width in points.", category: "Sidebar"),
+        OptionDef(key: "sidebar-position", kind: .choice(["left", "right"]), defaults: ["left"],
+                  description: "Which side the sidebar is on.", category: "Sidebar"),
+        OptionDef(key: "sidebar-auto-hide", kind: .bool, defaults: ["false"],
+                  description: "Hide the sidebar; it slides in when the pointer touches that window edge.",
+                  category: "Sidebar"),
+        OptionDef(key: "sidebar-show-favicons", kind: .bool, defaults: ["true"],
+                  description: "Fetch and show site icons in the sidebar.", category: "Sidebar"),
+        OptionDef(key: "sidebar-row-height", kind: .int(20...60), defaults: ["30"],
+                  description: "Height of a tab row.", category: "Sidebar"),
+        OptionDef(key: "font-family", kind: .string, defaults: [],
+                  description: "Font for the browser UI. Empty = system font.", category: "Sidebar"),
+        OptionDef(key: "font-size", kind: .double(8...24), defaults: ["13"],
+                  description: "Font size for the browser UI.", category: "Sidebar"),
+
+        // Tabs & memory
+        OptionDef(key: "tab-freeze-timeout", kind: .duration, defaults: ["15m"],
+                  description: "Background tabs unused this long are frozen (media paused, timers throttled). 0 = never.",
+                  category: "Tabs"),
+        OptionDef(key: "tab-discard-timeout", kind: .duration, defaults: ["60m"],
+                  description: "Background tabs unused this long are unloaded from memory and reload when selected. 0 = never.",
+                  category: "Tabs"),
+        OptionDef(key: "tab-freeze-exclude", kind: .string, defaults: [],
+                  description: "Domain never frozen or discarded (subdomains included).",
+                  category: "Tabs", repeatable: true),
+        OptionDef(key: "tab-archive-timeout", kind: .duration, defaults: ["12h"],
+                  description: "Today (unpinned) tabs unused this long are closed, like Arc. 0 = never.",
+                  category: "Tabs"),
+        OptionDef(key: "tab-lazy-restore", kind: .bool, defaults: ["true"],
+                  description: "Restored tabs load only when first selected.", category: "Tabs"),
+
+        // Spaces
+        OptionDef(key: "space", kind: .custom("Name,color|auto,emoji", validateSpace),
+                  defaults: ["Personal,auto,🏠", "Work,auto,💼"],
+                  description: "A Space. color auto takes a wallpaper accent. Any space line replaces the default Spaces.",
+                  category: "Spaces", repeatable: true),
+        OptionDef(key: "space-separate-cookies", kind: .bool, defaults: ["true"],
+                  description: "Each Space keeps its own cookies, logins and storage.",
+                  category: "Spaces", needsRestart: true),
+
+        // Keybinds
+        OptionDef(key: "keybind", kind: .custom("mods+key=action", validateKeybind),
+                  defaults: [
+                      "cmd+t=new-tab", "cmd+w=close-tab", "cmd+shift+t=reopen-closed-tab",
+                      "cmd+r=reload", "cmd+shift+r=hard-reload", "cmd+[=back", "cmd+]=forward",
+                      "cmd+l=focus-address", "cmd+k=command-bar", "cmd+s=toggle-sidebar",
+                      "ctrl+tab=next-tab", "ctrl+shift+tab=previous-tab",
+                      "cmd+alt+right=next-space", "cmd+alt+left=previous-space",
+                      "ctrl+1=goto-space:1", "ctrl+2=goto-space:2", "ctrl+3=goto-space:3",
+                      "ctrl+4=goto-space:4", "ctrl+5=goto-space:5",
+                      "cmd+d=pin-tab", "cmd+shift+comma=reload-config", "cmd+comma=open-config",
+                      "cmd+equal=zoom-in", "cmd+minus=zoom-out", "cmd+0=zoom-reset",
+                      "cmd+shift+c=copy-url", "cmd+f=find",
+                  ],
+                  description: "Shortcut. Adds to the defaults; \"cmd+t=unbind\" removes one, \"clear\" removes all. Actions: \(actions.joined(separator: ", ")).",
+                  category: "Keybinds", repeatable: true, appendsToDefaults: true),
+
+        // Pages
+        OptionDef(key: "user-css", kind: .path, defaults: [],
+                  description: "CSS file injected into every page. Edits apply live.", category: "Pages"),
+        OptionDef(key: "site-css", kind: .custom("domain,path", validateSiteCSS), defaults: [],
+                  description: "CSS file for one site (subdomains included).", category: "Pages", repeatable: true),
+        OptionDef(key: "user-agent", kind: .string, defaults: [],
+                  description: "Custom user agent. Empty = Safari's. Applies to new tabs.", category: "Pages"),
+        OptionDef(key: "developer-extras", kind: .bool, defaults: ["true"],
+                  description: "Allow Inspect Element (right-click a page).", category: "Pages"),
+        OptionDef(key: "downloads-folder", kind: .path, defaults: ["~/Downloads"],
+                  description: "Where downloads are saved.", category: "Pages"),
+    ]
+
+    static let byKey: [String: OptionDef] = Dictionary(uniqueKeysWithValues: options.map { ($0.key, $0) })
+    static var categories: [String] { options.map(\.category).reduce(into: []) { if !$0.contains($1) { $0.append($1) } } }
+
+    // MARK: compound validators
+
+    static func validateSearchEngine(_ v: String) -> String? {
+        let tmpl = v.split(separator: ",", maxSplits: 1).count == 2 && !v.hasPrefix("http") ? String(v.split(separator: ",", maxSplits: 1)[1]) : v
+        guard tmpl.contains("{query}") else { return "search engine needs {query} in the URL" }
+        guard URL(string: tmpl.replacingOccurrences(of: "{query}", with: "x"))?.scheme != nil else { return "\"\(tmpl)\" is not a URL" }
+        return nil
+    }
+
+    static func validateSpace(_ v: String) -> String? {
+        let p = v.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !p[0].isEmpty else { return "space needs a name: Name,color,emoji" }
+        if p.count > 1, !p[1].isEmpty, p[1] != "auto", ConfigValue.rgba(p[1]) == nil { return "space color \"\(p[1])\" is not auto or #rrggbb" }
+        if p.count > 3 { return "space takes Name,color,emoji" }
+        return nil
+    }
+
+    static func validateSiteCSS(_ v: String) -> String? {
+        let p = v.split(separator: ",", maxSplits: 1)
+        return p.count == 2 && !p[0].trimmingCharacters(in: .whitespaces).isEmpty ? nil : "site-css takes domain,path"
+    }
+
+    static func validateKeybind(_ v: String) -> String? {
+        if v == "clear" { return nil }
+        guard let eq = v.lastIndex(of: "=") else { return "keybind takes mods+key=action" }
+        let action = String(v[v.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+        if let err = KeyCombo.parse(String(v[..<eq])).error { return err }
+        if action.hasPrefix("goto-space:") {
+            return Int(action.dropFirst("goto-space:".count)).map { $0 >= 1 ? nil : "space number starts at 1" } ?? "goto-space needs a number"
+        }
+        return actions.contains(action) ? nil : "unknown action \"\(action)\""
+    }
+}

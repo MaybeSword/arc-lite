@@ -1,0 +1,153 @@
+import AppKit
+import CoreServices
+
+/// Owns the effective config: loads it, writes the default file, watches for changes and reports problems.
+final class ConfigManager {
+    static let shared = ConfigManager()
+
+    static var overridePath: URL?
+
+    static var configDirectory: URL {
+        if let o = overridePath { return o.deletingLastPathComponent() }
+        if let xdg = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"], !xdg.isEmpty {
+            return URL(fileURLWithPath: xdg).appendingPathComponent("arclite")
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/arclite")
+    }
+
+    static var configFile: URL { overridePath ?? configDirectory.appendingPathComponent("config") }
+
+    private(set) var config = Config.defaults
+    /// The config at launch, to tell which restart-only keys changed.
+    private var launchConfig: Config?
+    private(set) var watchedFiles: [URL] = []
+    private var observers: [(Config, Set<String>) -> Void] = []
+    /// Called with a one-line notice for the user.
+    var notify: ((String) -> Void)?
+
+    private var stream: FSEventStreamRef?
+    private var debounce: DispatchWorkItem?
+
+    func observe(_ f: @escaping (Config, Set<String>) -> Void) { observers.append(f) }
+
+    /// Creates the config file with every option commented out, if it doesn't exist.
+    func ensureDefaultFile() {
+        let fm = FileManager.default
+        let file = Self.configFile
+        guard !fm.fileExists(atPath: file.path) else { return }
+        try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: Self.configDirectory.appendingPathComponent("themes"), withIntermediateDirectories: true)
+        try? Config.defaultFileText().write(to: file, atomically: true, encoding: .utf8)
+    }
+
+    /// Parses the file(s). Returns the diagnostics. Never throws, never crashes.
+    @discardableResult
+    func reload(manual: Bool = false) -> [Diagnostic] {
+        let parsed = ConfigParser.parse(file: Self.configFile)
+        let (newConfig, buildDiags) = Config.build(entries: parsed.entries, previous: config)
+        let diags = parsed.diagnostics + buildDiags
+        let old = config
+        config = newConfig
+        if launchConfig == nil { launchConfig = newConfig }
+
+        if Set(parsed.files) != Set(watchedFiles) {
+            watchedFiles = parsed.files
+            restartWatcher()
+        }
+
+        let changed = newConfig.changedKeys(from: old)
+        var notices: [String] = []
+        if let first = diags.first {
+            notices.append(diags.count == 1 ? first.description : "\(first.description) (+\(diags.count - 1) more, see log)")
+        }
+        let restart = changed.filter { Schema.byKey[$0]?.needsRestart == true && newConfig.values[$0] != launchConfig?.values[$0] }
+        if !restart.isEmpty {
+            notices.append("\(restart.sorted().joined(separator: ", ")) changed: restart ArcLite to apply")
+        }
+        for d in diags { Log.write("config: \(d)") }
+        if !restart.isEmpty { Log.write("config: restart needed for \(restart.sorted().joined(separator: ", "))") }
+        if notices.isEmpty && manual { notices.append("Config reloaded") }
+        if !notices.isEmpty { notify?(notices.joined(separator: " · ")) }
+        if !changed.isEmpty || manual {
+            Log.write("config: reloaded, \(changed.count) key(s) changed")
+            for o in observers { o(newConfig, changed) }
+        }
+        return diags
+    }
+
+    /// Changes one value until the next reload (e.g. the toggle-sidebar action). The file is not touched.
+    func overrideForSession(_ key: String, _ value: String) {
+        let old = config
+        config.set(key, value)
+        let changed = config.changedKeys(from: old)
+        for o in observers { o(config, changed) }
+    }
+
+    func openInEditor() {
+        ensureDefaultFile()
+        let file = Self.configFile
+        // Plain text files open in the user's default text editor; fall back to TextEdit.
+        if let editor = NSWorkspace.shared.urlForApplication(toOpen: URL(fileURLWithPath: "/tmp/x.txt")) {
+            NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.open(file)
+        }
+    }
+
+    // MARK: FSEvents
+
+    private func restartWatcher() {
+        if let s = stream {
+            FSEventStreamStop(s); FSEventStreamInvalidate(s); FSEventStreamRelease(s)
+            stream = nil
+        }
+        // Watch the directories: editors often save by replacing the file, which breaks file-level watches.
+        let dirs = Array(Set((watchedFiles + [Self.configFile]).map { $0.deletingLastPathComponent().path }))
+            .filter { FileManager.default.fileExists(atPath: $0) }
+        guard !dirs.isEmpty else { return }
+        var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
+                                       retain: nil, release: nil, copyDescription: nil)
+        let cb: FSEventStreamCallback = { _, info, count, paths, _, _ in
+            guard let info else { return }
+            let me = Unmanaged<ConfigManager>.fromOpaque(info).takeUnretainedValue()
+            let changed = (unsafeBitCast(paths, to: NSArray.self) as? [String]) ?? []
+            me.filesChanged(changed)
+        }
+        let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer)
+        guard let s = FSEventStreamCreate(nil, cb, &ctx, dirs as CFArray,
+                                          FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.1, flags) else { return }
+        FSEventStreamSetDispatchQueue(s, .main)
+        FSEventStreamStart(s)
+        stream = s
+    }
+
+    private func filesChanged(_ paths: [String]) {
+        let watched = Set((watchedFiles + [Self.configFile]).map { $0.resolvingSymlinksInPath().path })
+        let watchedRaw = Set((watchedFiles + [Self.configFile]).map(\.path))
+        let hit = paths.contains { watched.contains(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path) || watchedRaw.contains($0) }
+        guard hit else { return }
+        debounce?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.reload() }
+        debounce = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    }
+}
+
+enum Log {
+    static var url: URL {
+        ConfigValue.expandPath(ConfigManager.shared.config.string("log-file").isEmpty
+            ? "~/Library/Logs/ArcLite/arclite.log" : ConfigManager.shared.config.string("log-file"))
+    }
+
+    static func write(_ message: String) {
+        let line = "\(ISO8601DateFormatter().string(from: Date())) \(message)\n"
+        let u = url
+        let fm = FileManager.default
+        try? fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let h = try? FileHandle(forWritingTo: u) {
+            h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close()
+        } else {
+            try? line.write(to: u, atomically: true, encoding: .utf8)
+        }
+    }
+}

@@ -1,0 +1,137 @@
+# ArcLite configuration
+
+> Generated from `Sources/ArcLite/Config/Schema.swift` by `ArcLite --gen-docs`. Do not edit by hand.
+
+ArcLite reads one plain text file, `~/.config/arclite/config` (or `$XDG_CONFIG_HOME/arclite/config`).
+It is created on first launch with every option commented out. A missing or empty file gives a fully working browser.
+
+## Syntax
+
+- One `key = value` per line. Lines starting with `#` are comments; blank lines are ignored.
+- Values may be wrapped in double quotes. An empty value (`key =`) resets the key to its default.
+- `config-file = path` includes another file at that point. Relative paths are relative to the including file. `?path` makes it optional.
+- Repeatable keys (`keybind`, `space`, `search-engine`, `site-css`, `tab-freeze-exclude`):
+  - `keybind` **adds** to the default bindings. `keybind = cmd+t=unbind` removes one; `keybind = clear` removes all.
+  - The others **replace** their defaults as soon as you write one line. `key =` (empty) clears the list.
+- Later lines win over earlier lines; included files act as if pasted at the include point.
+
+## Reloading and errors
+
+- The file and all included files are watched (FSEvents). Saving applies changes live.
+- The `reload-config` action (default `cmd+shift+,`) and the command bar entry **Reload Config** reload by hand.
+- A bad line never crashes the browser. Unknown keys are skipped; bad values keep the last good value.
+  A small notice at the bottom of the window names the file, line and problem, and the same text goes to the log file.
+- Options marked **restart** take effect on the next launch; the notice says so when you change one.
+
+## Command line
+
+| Flag | Does |
+|---|---|
+| `--show-config` | Print the effective config (defaults + your file) |
+| `--validate-config` | Check the file. Exit 0 if valid, 1 with `file:line: problem` lines if not |
+| `--list-options` | Print every key with its type, default and description |
+| `--default-config` | Print the commented default file |
+| `--gen-docs` | Print this document |
+| `--config PATH` | Use another config file |
+
+## Priority rules
+
+Highest wins:
+
+1. **Explicit keys** in your config: `accent-color`, `foreground-color`, `window-tint-color`, a Space's own `#color`.
+2. **Theme file** (`theme = name` → `~/.config/arclite/themes/name`), which may set `accent-color`, `foreground-color`, `window-tint-color`, `wallpaper-theme-mode`.
+3. **Wallpaper palette** (`theme = wallpaper`): dominant color → window tint; accents → accent color and `auto` Space colors (Space *n* takes accent *n*).
+4. **System**: macOS accent color and light/dark setting.
+
+Light or dark: `wallpaper-theme-mode = light|dark` forces it; `auto` uses the theme file, then wallpaper brightness, then the system.
+
+Text readability always wins over color choice: any text color (including a manual `foreground-color` or an accent used for text) is lightened or darkened until it reaches `min-text-contrast` against the computed sidebar background.
+
+Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen or discarded. Pinned tabs are frozen and discarded like others but never archived.
+
+## Options
+
+### General
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `config-file` | path | *(unset)* | Load another config file. Relative paths are relative to this file. Prefix with ? to make it optional. *Repeatable.* |
+| `startup-url` | string | *(unset)* | Page opened at launch. Empty restores the previous session only. |
+| `new-tab-url` | string | *(unset)* | Page a new tab opens. Empty opens the command bar instead (Arc style). |
+| `restore-session` | bool | `true` | Restore Today tabs from the last session. |
+| `search-engine` | [keyword,]url-template with {query} | `https://www.google.com/search?q={query}`<br>`ddg,https://duckduckgo.com/?q={query}`<br>`gh,https://github.com/search?q={query}`<br>`yt,https://www.youtube.com/results?search_query={query}` | Search engines. The first one without a keyword is the default; "ddg rust" uses the ddg keyword. *Repeatable.* |
+| `arc-import-path` | path | `~/Library/Application Support/Arc/StorableSidebar.json` | Arc sidebar file read by the import-arc command (Spaces and pinned tabs). |
+| `log-file` | path | `~/Library/Logs/ArcLite/arclite.log` | Where config problems and other notices are logged. **Restart.** |
+| `notice-duration` | duration (e.g. 90s, 15m, 1h) | `6s` | How long the small notice at the bottom of the window stays. |
+
+### Theme
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `theme` | string | `wallpaper` | wallpaper = colors from the desktop picture, none = system colors, anything else = a file in ~/.config/arclite/themes/. |
+| `wallpaper-theme-mode` | auto \| light \| dark | `auto` | Light or dark UI. auto picks from the wallpaper brightness (or the system setting when theme = none). |
+| `wallpaper-palette-colors` | integer 1...4 | `3` | Number of accent colors taken from the wallpaper (besides the dominant color). |
+| `wallpaper-poll-interval` | duration (e.g. 90s, 15m, 1h) | `5s` | How often to check whether the wallpaper changed. 0 checks only on Space and screen changes. |
+| `accent-color` | color (#rrggbb) | *(unset)* | Accent color. Overrides the wallpaper and theme accent. |
+| `foreground-color` | color (#rrggbb) | *(unset)* | Sidebar text color. Overrides the computed one (contrast is still enforced). |
+| `window-tint-color` | color (#rrggbb) | *(unset)* | Color laid over the glass. Overrides the wallpaper dominant color. |
+| `window-tint-opacity` | number 0...1 | `0.22` | Strength of the tint over the glass. |
+| `space-tint-opacity` | number 0...1 | `0.12` | Strength of the active Space color over the sidebar. |
+| `min-text-contrast` | number 1...21 | `4.5` | Minimum WCAG contrast ratio for sidebar text. Colors are adjusted until they reach it. |
+
+### Glass
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `window-glass-material` | sidebar \| hudWindow \| underWindowBackground \| windowBackground \| contentBackground \| headerView \| menu \| popover \| titlebar \| sheet \| fullScreenUI \| toolTip \| selection | `sidebar` | NSVisualEffectView material behind the sidebar and window. |
+| `window-glass-opacity` | number 0...1 | `1.0` | Opacity of the glass. Lower values show more of the desktop. |
+| `window-glass-blur` | integer 0...100 | `0` | Extra background blur radius for the see-through part (used when window-glass-opacity < 1). 0 = off. |
+| `window-glass-blending` | behindWindow \| withinWindow | `behindWindow` | Blur what is behind the window (desktop) or only the window's own content. |
+| `page-corner-radius` | number 0...40 | `10` | Corner radius of the web page area. |
+| `page-inset` | number 0...40 | `8` | Gap between the web page and the window edge, showing the glass around it. |
+| `webview-transparent` | bool | `false` | Let pages without a background show the glass through them. |
+
+### Sidebar
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `sidebar-width` | integer 160...600 | `260` | Sidebar width in points. |
+| `sidebar-position` | left \| right | `left` | Which side the sidebar is on. |
+| `sidebar-auto-hide` | bool | `false` | Hide the sidebar; it slides in when the pointer touches that window edge. |
+| `sidebar-show-favicons` | bool | `true` | Fetch and show site icons in the sidebar. |
+| `sidebar-row-height` | integer 20...60 | `30` | Height of a tab row. |
+| `font-family` | string | *(unset)* | Font for the browser UI. Empty = system font. |
+| `font-size` | number 8...24 | `13` | Font size for the browser UI. |
+
+### Tabs
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `tab-freeze-timeout` | duration (e.g. 90s, 15m, 1h) | `15m` | Background tabs unused this long are frozen (media paused, timers throttled). 0 = never. |
+| `tab-discard-timeout` | duration (e.g. 90s, 15m, 1h) | `60m` | Background tabs unused this long are unloaded from memory and reload when selected. 0 = never. |
+| `tab-freeze-exclude` | string | *(unset)* | Domain never frozen or discarded (subdomains included). *Repeatable.* |
+| `tab-archive-timeout` | duration (e.g. 90s, 15m, 1h) | `12h` | Today (unpinned) tabs unused this long are closed, like Arc. 0 = never. |
+| `tab-lazy-restore` | bool | `true` | Restored tabs load only when first selected. |
+
+### Spaces
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `space` | Name,color\|auto,emoji | `Personal,auto,🏠`<br>`Work,auto,💼` | A Space. color auto takes a wallpaper accent. Any space line replaces the default Spaces. *Repeatable.* |
+| `space-separate-cookies` | bool | `true` | Each Space keeps its own cookies, logins and storage. **Restart.** |
+
+### Keybinds
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `keybind` | mods+key=action | `cmd+t=new-tab`<br>`cmd+w=close-tab`<br>`cmd+shift+t=reopen-closed-tab`<br>`cmd+r=reload`<br>`cmd+shift+r=hard-reload`<br>`cmd+[=back`<br>`cmd+]=forward`<br>`cmd+l=focus-address`<br>`cmd+k=command-bar`<br>`cmd+s=toggle-sidebar`<br>`ctrl+tab=next-tab`<br>`ctrl+shift+tab=previous-tab`<br>`cmd+alt+right=next-space`<br>`cmd+alt+left=previous-space`<br>`ctrl+1=goto-space:1`<br>`ctrl+2=goto-space:2`<br>`ctrl+3=goto-space:3`<br>`ctrl+4=goto-space:4`<br>`ctrl+5=goto-space:5`<br>`cmd+d=pin-tab`<br>`cmd+shift+comma=reload-config`<br>`cmd+comma=open-config`<br>`cmd+equal=zoom-in`<br>`cmd+minus=zoom-out`<br>`cmd+0=zoom-reset`<br>`cmd+shift+c=copy-url`<br>`cmd+f=find` | Shortcut. Adds to the defaults; "cmd+t=unbind" removes one, "clear" removes all. Actions: new-tab, close-tab, reopen-closed-tab, reload, hard-reload, back, forward, focus-address, command-bar, toggle-sidebar, next-tab, previous-tab, next-space, previous-space, goto-space:N, pin-tab, reload-config, open-config, zoom-in, zoom-out, zoom-reset, copy-url, import-arc, find, unbind. *Repeatable.* |
+
+### Pages
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `user-css` | path | *(unset)* | CSS file injected into every page. Edits apply live. |
+| `site-css` | domain,path | *(unset)* | CSS file for one site (subdomains included). *Repeatable.* |
+| `user-agent` | string | *(unset)* | Custom user agent. Empty = Safari's. Applies to new tabs. |
+| `developer-extras` | bool | `true` | Allow Inspect Element (right-click a page). |
+| `downloads-folder` | path | `~/Downloads` | Where downloads are saved. |

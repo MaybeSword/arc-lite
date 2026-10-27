@@ -1,0 +1,805 @@
+import AppKit
+import WebKit
+
+final class RootView: NSView {
+    var onLayout: (() -> Void)?
+    override func layout() { super.layout(); onLayout?() }
+}
+
+/// The single browser window and everything in it.
+final class BrowserController: NSObject, NSWindowDelegate {
+    let window: NSWindow
+    private let root = RootView()
+    private let glass = GlassView()
+    private(set) var sidebar: SidebarView!
+    private let content = NSView()
+    private let notice = NoticeView()
+    private(set) var commandBar: CommandBar!
+
+    private(set) var spaces: [Space] = []
+    private(set) var activeSpaceIndex = 0
+    private(set) var theme: ResolvedTheme
+    var config: Config { ConfigManager.shared.config }
+    private var keymap: [KeyCombo: String] = [:]
+    let wallpaper = WallpaperWatcher()
+    private var state = SavedState.load()
+    private var lifecycleTimer: Timer?
+    private var cssTimer: Timer?
+    private var cssStamp = ""
+    private var closedTabs: [(URL, Int)] = []
+    private var sidebarShown = true
+    private var saveWork: DispatchWorkItem?
+    private var faviconCache: [String: NSImage] = [:]
+    /// Separate data stores are fixed at launch (space-separate-cookies needs a restart).
+    private let separateCookies: Bool
+
+    var activeSpace: Space { spaces[activeSpaceIndex] }
+    var activeTab: Tab? { activeSpace.activeTab }
+
+    override init() {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        theme = ThemeResolver.resolve(config: ConfigManager.shared.config, palette: nil, spaces: [], systemDark: false)
+        separateCookies = ConfigManager.shared.config.bool("space-separate-cookies")
+        super.init()
+
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.isMovableByWindowBackground = true
+        window.minSize = NSSize(width: 600, height: 400)
+        window.delegate = self
+        window.setFrameAutosaveName("ArcLiteMain")
+        if !window.setFrameUsingName("ArcLiteMain") { window.center() }
+
+        root.wantsLayer = true
+        window.contentView = root
+        glass.frame = root.bounds
+        glass.autoresizingMask = [.width, .height]
+        root.addSubview(glass)
+        content.wantsLayer = true
+        content.layer?.masksToBounds = true
+        root.addSubview(content)
+        sidebar = SidebarView(browser: self)
+        root.addSubview(sidebar)
+        root.addSubview(notice)
+        commandBar = CommandBar(browser: self)
+        root.addSubview(commandBar)
+        root.onLayout = { [weak self] in self?.layoutViews() }
+
+        wallpaper.window = window
+        wallpaper.onPalette = { [weak self] _ in self?.applyTheme() }
+
+        ConfigManager.shared.notify = { [weak self] msg in self?.showNotice(msg) }
+        ConfigManager.shared.observe { [weak self] cfg, changed in self?.apply(config: cfg, changed: changed) }
+
+        syncSpaces()
+        restoreSession()
+        apply(config: config, changed: Set(Schema.options.map(\.key)))
+        installKeyMonitor()
+        installMouseMonitor()
+
+        let startup = config.string("startup-url")
+        if !startup.isEmpty { navigate(startup, newTab: true) }
+        else if let t = activeTab { select(t) }
+
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.saveNow()
+        }
+        DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main) { [weak self] _ in
+            self?.applyTheme()
+        }
+    }
+
+    func showWindow() {
+        window.makeKeyAndOrderFront(nil)
+        Glass.setWindowBlur(window, radius: config.int("window-glass-blur"))
+        if activeTab == nil && config.string("startup-url").isEmpty { commandBar.show(newTab: true) }
+    }
+
+    // MARK: Config
+
+    private func apply(config c: Config, changed: Set<String>) {
+        keymap = Keybinds.table(from: c)
+        if changed.contains(where: { $0.hasPrefix("space") }) { syncSpaces() }
+        wallpaper.configure(interval: c.duration("wallpaper-poll-interval"), colors: c.int("wallpaper-palette-colors"),
+                            enabled: c.string("theme") == "wallpaper")
+        Glass.setWindowBlur(window, radius: c.int("window-glass-blur"))
+        if changed.contains("sidebar-auto-hide") { sidebarShown = !c.bool("sidebar-auto-hide") }
+        let transparent = c.bool("webview-transparent")
+        for s in spaces { for t in s.allTabs { if let w = t.webView { setTransparent(w, transparent) } } }
+        if changed.contains("user-agent") {
+            for s in spaces { for t in s.allTabs { t.webView?.customUserAgent = c.string("user-agent").isEmpty ? nil : c.string("user-agent") } }
+        }
+        for s in spaces { for t in s.allTabs { t.webView?.isInspectable = c.bool("developer-extras") } }
+        startLifecycleTimer()
+        startCSSWatch()
+        applyTheme()
+    }
+
+    func applyTheme() {
+        let systemDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        theme = ThemeResolver.resolve(config: config, palette: wallpaper.palette, spaces: spaces.map(\.spec), systemDark: systemDark)
+        window.appearance = NSAppearance(named: theme.dark ? .darkAqua : .aqua)
+        glass.apply(config: config, theme: theme, spaceColor: theme.spaceColor(activeSpaceIndex))
+        content.layer?.cornerRadius = config.cgFloat("page-corner-radius")
+        sidebar.rebuild()
+        root.needsLayout = true
+    }
+
+    private func syncSpaces() {
+        var specs = config.all("space").map(SpaceSpec.parse)
+        for extra in state.extraSpaces where !specs.contains(where: { $0.name == extra.name }) { specs.append(extra) }
+        if specs.isEmpty { specs = [SpaceSpec(name: "Personal", colorHex: nil, emoji: "🏠")] }
+        let activeName = spaces.isEmpty ? state.activeSpace : activeSpace.spec.name
+        let old = Dictionary(spaces.map { ($0.spec.name, $0) }, uniquingKeysWith: { a, _ in a })
+        spaces = specs.map { spec in
+            if let s = old[spec.name] { s.spec = spec; return s }
+            return Space(spec: spec)
+        }
+        // Tabs of a Space removed from the config stay alive in memory until quit, but are not shown.
+        activeSpaceIndex = spaces.firstIndex { $0.spec.name == activeName } ?? 0
+        if sidebar != nil { showActiveTab() }
+    }
+
+    // MARK: Layout
+
+    private func layoutViews() {
+        let b = root.bounds
+        let c = config
+        let inset = c.cgFloat("page-inset")
+        let sw = CGFloat(c.int("sidebar-width"))
+        let right = c.string("sidebar-position") == "right"
+        let autoHide = c.bool("sidebar-auto-hide")
+        let trafficLightRoom: CGFloat = (right || autoHide) ? 30 : 0
+        let docked = !autoHide
+
+        var contentFrame = b
+        contentFrame.size.height -= trafficLightRoom
+        if docked {
+            contentFrame.size.width -= sw
+            if !right { contentFrame.origin.x += sw }
+        }
+        contentFrame = contentFrame.insetBy(dx: inset, dy: inset)
+        if docked && inset > 0 {
+            // No double gap next to the sidebar.
+            contentFrame.size.width += inset / 2
+            if !right { contentFrame.origin.x -= inset / 2 }
+        }
+        content.frame = contentFrame
+
+        let sx: CGFloat
+        if docked || sidebarShown { sx = right ? b.width - sw : 0 } else { sx = right ? b.width : -sw }
+        sidebar.frame = NSRect(x: sx, y: 0, width: sw, height: b.height)
+        sidebar.glass.isHidden = docked
+        sidebar.layer?.shadowOpacity = docked ? 0 : 0.3
+
+        commandBar.frame = b
+        let nw = min(notice.preferredWidth, b.width - 40)
+        notice.frame = NSRect(x: (b.width - nw) / 2, y: 18, width: nw, height: 30)
+    }
+
+    private func installMouseMonitor() {
+        window.acceptsMouseMovedEvents = true
+        NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] e in
+            guard let self, self.config.bool("sidebar-auto-hide"), e.window == self.window else { return e }
+            let x = e.locationInWindow.x, w = self.root.bounds.width, sw = CGFloat(self.config.int("sidebar-width"))
+            let right = self.config.string("sidebar-position") == "right"
+            let atEdge = right ? x >= w - 6 : x <= 6
+            let inside = right ? x >= w - sw : x <= sw
+            if atEdge && !self.sidebarShown { self.setSidebar(shown: true) }
+            else if !inside && self.sidebarShown && self.sidebar.address.currentEditor() == nil { self.setSidebar(shown: false) }
+            return e
+        }
+    }
+
+    private func setSidebar(shown: Bool) {
+        sidebarShown = shown
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.18
+            ctx.allowsImplicitAnimation = true
+            layoutViews()
+        }
+    }
+
+    // MARK: Notices
+
+    func showNotice(_ text: String) {
+        notice.show(text, duration: config.duration("notice-duration"))
+        root.needsLayout = true
+    }
+
+    // MARK: Keys
+
+    private func installKeyMonitor() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self, e.window === self.window, let combo = KeyCombo(event: e), let action = self.keymap[combo] else { return e }
+            // Let the command bar keep Escape, arrows and Enter.
+            if self.commandBar.isOpen && combo.modifiers == 0 { return e }
+            self.perform(action)
+            return nil
+        }
+    }
+
+    func perform(_ action: String) {
+        let wv = activeTab?.webView
+        switch action {
+        case "new-tab":
+            let u = config.string("new-tab-url")
+            if u.isEmpty { commandBar.show(newTab: true) } else { navigate(u, newTab: true) }
+        case "close-tab": if let t = activeTab { close(t) }
+        case "reopen-closed-tab":
+            if let (url, si) = closedTabs.popLast() {
+                switchSpace(to: min(si, spaces.count - 1)); openTab(url: url)
+            }
+        case "reload": if let t = activeTab { if t.webView == nil { select(t) } else { wv?.reload() } }
+        case "hard-reload": wv?.reloadFromOrigin()
+        case "back": wv?.goBack()
+        case "forward": wv?.goForward()
+        case "focus-address":
+            if config.bool("sidebar-auto-hide") && !sidebarShown { setSidebar(shown: true) }
+            sidebar.focusAddress()
+        case "command-bar": commandBar.show(newTab: false, text: activeTab?.url?.absoluteString ?? "")
+        case "toggle-sidebar":
+            var cfgAuto = config.bool("sidebar-auto-hide")
+            cfgAuto.toggle()
+            // Toggling is a session override of sidebar-auto-hide; the config value wins again on reload.
+            ConfigManager.shared.overrideForSession("sidebar-auto-hide", cfgAuto ? "true" : "false")
+        case "next-tab", "previous-tab":
+            let tabs = activeSpace.pinned + activeSpace.today.reversed()
+            guard !tabs.isEmpty else { return }
+            let i = tabs.firstIndex { $0.id == activeSpace.activeTabID } ?? 0
+            select(tabs[(i + (action == "next-tab" ? 1 : -1) + tabs.count) % tabs.count])
+        case "next-space": switchSpace(to: (activeSpaceIndex + 1) % spaces.count)
+        case "previous-space": switchSpace(to: (activeSpaceIndex - 1 + spaces.count) % spaces.count)
+        case "pin-tab": if let t = activeTab { togglePin(t) }
+        case "reload-config": ConfigManager.shared.reload(manual: true)
+        case "open-config": ConfigManager.shared.openInEditor()
+        case "zoom-in": wv?.pageZoom = min((wv?.pageZoom ?? 1) + 0.1, 3)
+        case "zoom-out": wv?.pageZoom = max((wv?.pageZoom ?? 1) - 0.1, 0.3)
+        case "zoom-reset": wv?.pageZoom = 1
+        case "copy-url":
+            if let u = activeTab?.url {
+                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.absoluteString, forType: .string)
+                showNotice("Copied \(u.absoluteString)")
+            }
+        case "import-arc": importArc()
+        case "find": commandBar.show(newTab: false, text: "find ")
+        default:
+            if action.hasPrefix("goto-space:"), let n = Int(action.dropFirst("goto-space:".count)), n >= 1, n <= spaces.count {
+                switchSpace(to: n - 1)
+            }
+        }
+    }
+
+    func commands() -> [CommandBar.Item] {
+        var out: [CommandBar.Item] = [
+            .init(title: "Reload Config", subtitle: ConfigManager.configFile.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"), symbol: "arrow.clockwise.circle") { [weak self] in self?.perform("reload-config") },
+            .init(title: "Open Config", subtitle: "Edit in your text editor", symbol: "doc.text") { [weak self] in self?.perform("open-config") },
+            .init(title: "Import from Arc", subtitle: "Spaces and pinned tabs", symbol: "square.and.arrow.down") { [weak self] in self?.perform("import-arc") },
+            .init(title: "Toggle Sidebar", subtitle: "", symbol: "sidebar.left") { [weak self] in self?.perform("toggle-sidebar") },
+            .init(title: "Show Log", subtitle: Log.url.lastPathComponent, symbol: "list.bullet.rectangle") { NSWorkspace.shared.open(Log.url) },
+        ]
+        if let t = activeTab {
+            out.append(.init(title: t.pinned ? "Unpin Tab" : "Pin Tab", subtitle: "", symbol: "pin") { [weak self] in self?.togglePin(t) })
+            out.append(.init(title: "Copy URL", subtitle: "", symbol: "link") { [weak self] in self?.perform("copy-url") })
+            out.append(.init(title: "Close Tab", subtitle: "", symbol: "xmark") { [weak self] in self?.close(t) })
+        }
+        for (i, s) in spaces.enumerated() where i != activeSpaceIndex {
+            out.append(.init(title: "Switch to \(s.spec.name)", subtitle: s.spec.emoji, symbol: "rectangle.stack") { [weak self] in self?.switchSpace(to: i) })
+        }
+        return out
+    }
+
+    // MARK: Navigation
+
+    /// Turns typed text into a URL, or a search URL. Returns (url, isSearch).
+    func resolveInput(_ text: String) -> (URL?, Bool) {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        if let u = URL(string: t), let s = u.scheme?.lowercased(), ["http", "https", "file", "about", "data"].contains(s) { return (u, false) }
+        if !t.contains(" ") {
+            if t.hasPrefix("localhost") || t.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?(/.*)?$"#, options: .regularExpression) != nil {
+                return (URL(string: "http://" + t), false)
+            }
+            if t.range(of: #"^[^\s/]+\.[a-z]{2,}(:\d+)?(/.*)?$"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                return (URL(string: "https://" + t), false)
+            }
+        }
+        // Keyword engines: "gh swift".
+        var engines: [String: String] = [:]
+        var defaultEngine = "https://www.google.com/search?q={query}"
+        var foundDefault = false
+        for e in config.all("search-engine") {
+            let p = e.split(separator: ",", maxSplits: 1).map(String.init)
+            if p.count == 2 && !e.hasPrefix("http") { engines[p[0].lowercased()] = p[1] }
+            else if !foundDefault { defaultEngine = e; foundDefault = true }
+        }
+        var tmpl = defaultEngine, q = t
+        if let sp = t.firstIndex(of: " "), let e = engines[t[..<sp].lowercased()] {
+            tmpl = e; q = String(t[t.index(after: sp)...])
+        }
+        let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#")))
+        return (URL(string: tmpl.replacingOccurrences(of: "{query}", with: enc ?? q)), true)
+    }
+
+    func navigate(_ text: String, newTab: Bool) {
+        if text.hasPrefix("find ") { find(String(text.dropFirst(5))); return }
+        guard let url = resolveInput(text).0 else { showNotice("Can't open \(text)"); return }
+        if newTab || activeTab == nil { openTab(url: url) }
+        else if let t = activeTab {
+            t.url = url
+            if let w = t.webView { w.load(URLRequest(url: url)) } else { select(t) }
+        }
+    }
+
+    func find(_ q: String) {
+        guard let wv = activeTab?.webView, !q.isEmpty else { return }
+        let cfg = WKFindConfiguration()
+        cfg.wraps = true
+        wv.find(q, configuration: cfg) { [weak self] r in
+            if !r.matchFound { self?.showNotice("No matches for “\(q)”") }
+        }
+    }
+
+    @discardableResult
+    func openTab(url: URL?, in space: Space? = nil, webView: WKWebView? = nil, select sel: Bool = true) -> Tab {
+        let sp = space ?? activeSpace
+        if sel && commandBar.isOpen { commandBar.hide() }
+        let tab = Tab(url: url)
+        sp.today.append(tab)
+        if let webView { attach(webView, to: tab) }
+        if sel {
+            if sp !== activeSpace, let i = spaces.firstIndex(where: { $0 === sp }) { switchSpace(to: i) }
+            select(tab)
+        } else { sidebar.rebuild() }
+        scheduleSave()
+        return tab
+    }
+
+    func select(_ tab: Tab) {
+        guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
+        sp.activeTabID = tab.id
+        tab.lastActive = Date()
+        if tab.webView == nil { load(tab, in: sp) }
+        if tab.frozen { thaw(tab) }
+        if sp === activeSpace { showActiveTab() }
+        scheduleSave()
+    }
+
+    private func showActiveTab() {
+        content.subviews.forEach { $0.removeFromSuperview() }
+        if let t = activeTab {
+            if t.webView == nil { load(t, in: activeSpace) }
+            if let w = t.webView {
+                w.frame = content.bounds
+                w.autoresizingMask = [.width, .height]
+                content.addSubview(w)
+                if commandBar.isHidden && sidebar.address.currentEditor() == nil { window.makeFirstResponder(w) }
+            }
+        }
+        window.title = activeTab?.displayTitle ?? "ArcLite"
+        sidebar.rebuild()
+    }
+
+    func switchSpace(to i: Int) {
+        guard spaces.indices.contains(i), i != activeSpaceIndex else { return }
+        activeSpaceIndex = i
+        activeTab?.lastActive = Date()
+        glass.apply(config: config, theme: theme, spaceColor: theme.spaceColor(i))
+        showActiveTab()
+        scheduleSave()
+    }
+
+    func close(_ tab: Tab) {
+        guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
+        if tab.pinned {
+            // Closing a pinned tab unloads it and sends it back to its pinned URL (Arc behavior).
+            discard(tab)
+            tab.url = tab.pinnedURL ?? tab.url
+            if sp.activeTabID == tab.id { sp.activeTabID = sp.today.last?.id }
+        } else {
+            if let u = tab.url { closedTabs.append((u, spaces.firstIndex { $0 === sp } ?? 0)) }
+            let order = sp.pinned + sp.today.reversed()
+            let idx = order.firstIndex { $0 === tab } ?? 0
+            sp.today.removeAll { $0 === tab }
+            destroy(tab)
+            if sp.activeTabID == tab.id {
+                let rest = sp.pinned + sp.today.reversed()
+                sp.activeTabID = rest.isEmpty ? nil : rest[min(idx, rest.count - 1)].id
+            }
+        }
+        if sp === activeSpace { showActiveTab() } else { sidebar.rebuild() }
+        scheduleSave()
+    }
+
+    func togglePin(_ tab: Tab) {
+        guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
+        if tab.pinned {
+            sp.pinned.removeAll { $0 === tab }; tab.pinned = false; tab.pinnedURL = nil; sp.today.append(tab)
+        } else {
+            sp.today.removeAll { $0 === tab }; tab.pinned = true; tab.pinnedURL = tab.url; sp.pinned.append(tab)
+        }
+        sidebar.rebuild()
+        scheduleSave()
+    }
+
+    func move(_ tab: Tab, toSpace i: Int) {
+        guard spaces.indices.contains(i), let from = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
+        from.pinned.removeAll { $0 === tab }; from.today.removeAll { $0 === tab }
+        if from.activeTabID == tab.id { from.activeTabID = (from.pinned + from.today).last?.id }
+        // The page belongs to the old Space's cookie jar, so it reloads in the new one.
+        destroy(tab)
+        if tab.pinned { spaces[i].pinned.append(tab) } else { spaces[i].today.append(tab) }
+        showActiveTab()
+        scheduleSave()
+    }
+
+    // MARK: Web views
+
+    private func dataStore(for space: Space) -> WKWebsiteDataStore {
+        separateCookies ? WKWebsiteDataStore(forIdentifier: space.spec.dataStoreID) : .default()
+    }
+
+    private func load(_ tab: Tab, in space: Space) {
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = dataStore(for: space)
+        cfg.preferences.isElementFullscreenEnabled = true
+        cfg.userContentController.addUserScript(cssUserScript())
+        let w = WKWebView(frame: content.bounds, configuration: cfg)
+        attach(w, to: tab)
+        if let u = tab.url { w.load(URLRequest(url: u)) }
+    }
+
+    private func attach(_ w: WKWebView, to tab: Tab) {
+        w.navigationDelegate = self
+        w.uiDelegate = self
+        w.allowsBackForwardNavigationGestures = true
+        w.allowsMagnification = true
+        w.isInspectable = config.bool("developer-extras")
+        let ua = config.string("user-agent")
+        if !ua.isEmpty { w.customUserAgent = ua }
+        setTransparent(w, config.bool("webview-transparent"))
+        tab.webView = w
+        tab.frozen = false
+        tab.observations = [
+            w.observe(\.title, options: [.new]) { [weak self, weak tab] w, _ in
+                guard let tab, let t = w.title, !t.isEmpty else { return }
+                tab.title = t
+                self?.tabChanged(tab)
+            },
+            w.observe(\.url, options: [.new]) { [weak self, weak tab] w, _ in
+                guard let tab, let u = w.url else { return }
+                tab.url = u
+                self?.tabChanged(tab)
+            },
+            w.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in self?.sidebar.updateAddress() },
+        ]
+    }
+
+    private func setTransparent(_ w: WKWebView, _ on: Bool) {
+        w.setValue(!on, forKey: "drawsBackground")
+        w.underPageBackgroundColor = on ? .clear : nil
+    }
+
+    private func tabChanged(_ tab: Tab) {
+        if tab === activeTab { window.title = tab.displayTitle }
+        sidebar.rebuild()
+        scheduleSave()
+    }
+
+    private func tab(for w: WKWebView) -> (Tab, Space)? {
+        for s in spaces { if let t = s.allTabs.first(where: { $0.webView === w }) { return (t, s) } }
+        return nil
+    }
+
+    private func destroy(_ tab: Tab) {
+        tab.observations = []
+        tab.webView?.stopLoading()
+        tab.webView?.removeFromSuperview()
+        tab.webView = nil
+        tab.frozen = false
+    }
+
+    // MARK: Freezing and discarding (RAM)
+
+    private func startLifecycleTimer() {
+        lifecycleTimer?.invalidate()
+        lifecycleTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.lifecycleTick() }
+    }
+
+    private func excluded(_ tab: Tab) -> Bool {
+        guard let host = tab.url?.host?.lowercased() else { return false }
+        return config.all("tab-freeze-exclude").contains { d in
+            let d = d.lowercased(); return host == d || host.hasSuffix("." + d)
+        }
+    }
+
+    private func lifecycleTick() {
+        let now = Date()
+        let freeze = config.duration("tab-freeze-timeout")
+        let discardAfter = config.duration("tab-discard-timeout")
+        let archive = config.duration("tab-archive-timeout")
+        var changed = false
+        for (si, s) in spaces.enumerated() {
+            for t in s.allTabs where !(si == activeSpaceIndex && t.id == s.activeTabID) {
+                let idle = now.timeIntervalSince(t.lastActive)
+                if archive > 0 && !t.pinned && idle > archive && t.id != s.activeTabID {
+                    s.today.removeAll { $0 === t }; destroy(t); changed = true; continue
+                }
+                guard t.webView != nil, !excluded(t) else { continue }
+                if discardAfter > 0 && idle > discardAfter { discard(t); changed = true }
+                else if freeze > 0 && idle > freeze && !t.frozen { freezeTab(t) }
+            }
+        }
+        if changed { sidebar.rebuild(); scheduleSave() }
+    }
+
+    private func freezeTab(_ t: Tab) {
+        guard let w = t.webView else { return }
+        // Hidden web views are already timer-throttled by WebKit; also stop media and pause animations.
+        w.pauseAllMediaPlayback()
+        w.setAllMediaPlaybackSuspended(true)
+        w.evaluateJavaScript("document.getAnimations && document.getAnimations().forEach(a => a.pause())")
+        t.frozen = true
+    }
+
+    private func thaw(_ t: Tab) {
+        t.webView?.setAllMediaPlaybackSuspended(false)
+        t.webView?.evaluateJavaScript("document.getAnimations && document.getAnimations().forEach(a => a.play())")
+        t.frozen = false
+    }
+
+    func discard(_ t: Tab) {
+        destroy(t)
+        if t === activeTab { activeSpace.activeTabID = nil; showActiveTab() } else { sidebar.rebuild() }
+    }
+
+    // MARK: User CSS
+
+    private func cssPayload() -> (all: String, sites: [(String, String)]) {
+        func read(_ p: String) -> String {
+            (try? String(contentsOf: ConfigValue.expandPath(p, relativeTo: ConfigManager.configDirectory), encoding: .utf8)) ?? ""
+        }
+        let all = config.string("user-css").isEmpty ? "" : read(config.string("user-css"))
+        let sites = config.all("site-css").compactMap { v -> (String, String)? in
+            let p = v.split(separator: ",", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            return p.count == 2 ? (p[0].lowercased(), read(p[1])) : nil
+        }
+        return (all, sites)
+    }
+
+    private func cssJS() -> String {
+        let (all, sites) = cssPayload()
+        func js(_ s: String) -> String {
+            let d = try? JSONSerialization.data(withJSONObject: [s], options: [])
+            return d.flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
+        }
+        let siteArr = sites.map { "[\(js($0.0)),\(js($0.1))]" }.joined(separator: ",")
+        return """
+        (function(){var css=\(js(all)),sites=[\(siteArr)],h=location.hostname.toLowerCase();
+        sites.forEach(function(s){if(h===s[0]||h.endsWith('.'+s[0]))css+='\\n'+s[1];});
+        function put(){var e=document.getElementById('arclite-user-css');
+        if(!css){if(e)e.remove();return;}
+        if(!e){e=document.createElement('style');e.id='arclite-user-css';(document.head||document.documentElement).appendChild(e);}
+        e.textContent=css;}
+        if(document.documentElement)put();else document.addEventListener('DOMContentLoaded',put);})();
+        """
+    }
+
+    private func cssUserScript() -> WKUserScript {
+        WKUserScript(source: cssJS(), injectionTime: .atDocumentStart, forMainFrameOnly: false)
+    }
+
+    /// Re-injects CSS into every live page when the config or a CSS file changes.
+    private func startCSSWatch() {
+        cssTimer?.invalidate()
+        cssStamp = ""
+        let check = { [weak self] in
+            guard let self else { return }
+            let stamp = self.cssJS()
+            guard stamp != self.cssStamp else { return }
+            self.cssStamp = stamp
+            let script = self.cssUserScript()
+            for s in self.spaces { for t in s.allTabs {
+                guard let w = t.webView else { continue }
+                w.configuration.userContentController.removeAllUserScripts()
+                w.configuration.userContentController.addUserScript(script)
+                w.evaluateJavaScript(stamp)
+            } }
+        }
+        check()
+        if !config.string("user-css").isEmpty || !config.all("site-css").isEmpty {
+            cssTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in check() }
+        }
+    }
+
+    // MARK: Favicons
+
+    private func fetchFavicon(for tab: Tab) {
+        guard config.bool("sidebar-show-favicons"), let w = tab.webView, let host = tab.url?.host else { return }
+        if let img = faviconCache[host] { tab.favicon = img; return }
+        w.evaluateJavaScript("(function(){var l=document.querySelector('link[rel~=\"icon\"]');return l?l.href:location.origin+'/favicon.ico'})()") { [weak self, weak tab] r, _ in
+            guard let s = r as? String, let u = URL(string: s) else { return }
+            URLSession.shared.dataTask(with: u) { d, _, _ in
+                guard let d, let img = NSImage(data: d), img.isValid else { return }
+                DispatchQueue.main.async {
+                    self?.faviconCache[host] = img
+                    tab?.favicon = img
+                    self?.sidebar.rebuild()
+                }
+            }.resume()
+        }
+    }
+
+    // MARK: Session
+
+    private func restoreSession() {
+        let restore = config.bool("restore-session")
+        for s in spaces {
+            guard let saved = state.spaces[s.spec.name] else { continue }
+            func make(_ st: SavedState.SavedTab, pinned: Bool) -> Tab? {
+                guard let u = URL(string: st.url) else { return nil }
+                let t = Tab(url: u, title: st.title, pinned: pinned, lastActive: st.lastActive ?? Date())
+                if pinned { t.pinnedURL = st.pinnedURL.flatMap(URL.init(string:)) ?? u }
+                return t
+            }
+            s.pinned = saved.pinned.compactMap { make($0, pinned: true) }
+            if restore { s.today = saved.today.compactMap { make($0, pinned: false) } }
+            if let i = saved.activeIndex, s.allTabs.indices.contains(i) { s.activeTabID = s.allTabs[i].id }
+        }
+        if !config.bool("tab-lazy-restore") {
+            for s in spaces { for t in s.allTabs { load(t, in: s) } }
+        }
+    }
+
+    func scheduleSave() {
+        saveWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.saveNow() }
+        saveWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+    }
+
+    func saveNow() {
+        for s in spaces {
+            func st(_ t: Tab) -> SavedState.SavedTab {
+                .init(url: t.url?.absoluteString ?? "about:blank", title: t.title, pinnedURL: t.pinnedURL?.absoluteString, lastActive: t.lastActive)
+            }
+            state.spaces[s.spec.name] = .init(pinned: s.pinned.map(st), today: s.today.map(st),
+                                              activeIndex: s.allTabs.firstIndex { $0.id == s.activeTabID })
+        }
+        state.activeSpace = activeSpace.spec.name
+        state.save()
+    }
+
+    // MARK: Arc import
+
+    private func importArc() {
+        guard let path = config.path("arc-import-path") else { return }
+        do {
+            let imported = try ArcImport.read(path)
+            var added = 0
+            for sp in imported {
+                if !spaces.contains(where: { $0.spec.name == sp.spec.name }) {
+                    state.extraSpaces.append(sp.spec)
+                    syncSpaces()
+                }
+                guard let target = spaces.first(where: { $0.spec.name == sp.spec.name }) else { continue }
+                for (title, url) in sp.pinned where !target.pinned.contains(where: { $0.pinnedURL == url }) {
+                    let t = Tab(url: url, title: title, pinned: true)
+                    target.pinned.append(t); added += 1
+                }
+            }
+            applyTheme()
+            saveNow()
+            showNotice("Imported \(added) pinned tab(s) in \(imported.count) Space(s) from Arc")
+        } catch {
+            showNotice("Arc import failed: \(error.localizedDescription)")
+            Log.write("arc import: \(error)")
+        }
+    }
+
+    // MARK: NSWindowDelegate
+
+    func windowDidChangeScreen(_ notification: Notification) { wallpaper.check() }
+    func windowDidBecomeKey(_ notification: Notification) { Glass.setWindowBlur(window, radius: config.int("window-glass-blur")) }
+}
+
+// MARK: - WebKit delegates
+
+extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // target=_blank and window.open: a new tab in the same Space (same configuration, same cookies).
+        let w = WKWebView(frame: content.bounds, configuration: configuration)
+        let sp = tab(for: webView)?.1 ?? activeSpace
+        openTab(url: navigationAction.request.url, in: sp, webView: w)
+        return w
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        if let (t, _) = tab(for: webView) { close(t) }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let (t, _) = tab(for: webView) else { return }
+        fetchFavicon(for: t)
+        if t === activeTab { sidebar.updateAddress() }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(webView, error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(webView, error) }
+
+    private func loadFailed(_ webView: WKWebView, _ error: Error) {
+        let e = error as NSError
+        if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
+        if tab(for: webView)?.0 === activeTab { showNotice(e.localizedDescription) }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let (t, _) = tab(for: webView), t === activeTab { webView.reload() }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.shouldPerformDownload { decisionHandler(.download); return }
+        // Cmd-click opens a background tab.
+        if navigationAction.modifierFlags.contains(.command), navigationAction.navigationType == .linkActivated,
+           let u = navigationAction.request.url {
+            openTab(url: u, in: tab(for: webView)?.1, select: false)
+            decisionHandler(.cancel); return
+        }
+        if let u = navigationAction.request.url, let s = u.scheme, !["http", "https", "file", "about", "data", "blob"].contains(s) {
+            NSWorkspace.shared.open(u)
+            decisionHandler(.cancel); return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        let dir = config.path("downloads-folder") ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        var dest = dir.appendingPathComponent(suggestedFilename)
+        var n = 1
+        let base = dest.deletingPathExtension().lastPathComponent, ext = dest.pathExtension
+        while FileManager.default.fileExists(atPath: dest.path) {
+            n += 1
+            dest = dir.appendingPathComponent("\(base) \(n)" + (ext.isEmpty ? "" : ".\(ext)"))
+        }
+        showNotice("Downloading \(dest.lastPathComponent)…")
+        completionHandler(dest)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) { showNotice("Download finished") }
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) { showNotice("Download failed: \(error.localizedDescription)") }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping () -> Void) {
+        let a = NSAlert(); a.messageText = message
+        a.beginSheetModal(for: window) { _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (Bool) -> Void) {
+        let a = NSAlert(); a.messageText = message
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping ([URL]?) -> Void) {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = parameters.allowsMultipleSelection
+        p.canChooseDirectories = parameters.allowsDirectories
+        p.beginSheetModal(for: window) { completionHandler($0 == .OK ? p.urls : nil) }
+    }
+}
