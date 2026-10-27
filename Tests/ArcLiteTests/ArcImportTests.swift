@@ -11,13 +11,19 @@ final class ArcImportTests: XCTestCase {
 
     private func u(_ s: String) -> URL { URL(string: s)! }
 
-    /// Applies a plan to a simple name -> pinned URLs model, like BrowserController.importArc.
-    private func apply(_ plan: ArcImport.Plan, to model: inout [String: [URL]]) {
-        for s in plan.newSpaces { XCTAssertNil(model[s.name]); model[s.name] = [] }
-        for (name, t) in plan.tabs { model[name, default: []].append(t.url) }
+    /// Imports into a fresh model of Spaces, like BrowserController.importArc. Returns tabs added.
+    @discardableResult
+    private func apply(_ imported: [ArcImport.ImportedSpace], to model: inout [String: Folder]) -> (spaces: Int, tabs: Int) {
+        let new = ArcImport.newSpaces(imported, existing: Set(model.keys))
+        for s in new { model[s.name] = Folder(name: "") }
+        var added = 0
+        for sp in imported {
+            let root = model[sp.spec.name]!
+            var have = Set(root.tabs.compactMap(\.pinnedURL))
+            added += ArcImport.merge(sp.pinned, into: root, pinnedURLs: &have)
+        }
+        return (new.count, added)
     }
-
-    private func existing(_ model: [String: [URL]]) -> [String: Set<URL>] { model.mapValues(Set.init) }
 
     func testNormalFixtureMapping() throws {
         let sp = try ArcImport.read(fixture("normal"))
@@ -28,25 +34,46 @@ final class ArcImportTests: XCTestCase {
         XCTAssertNil(sp[1].spec.colorHex, "no Arc color means auto")
         XCTAssertEqual(sp[1].spec.emoji, "💼")
         XCTAssertEqual(sp[0].pinned, [
-            .init(title: "Docs", url: u("https://example.com/docs"), folder: nil),
-            .init(title: "Saved A1", url: u("https://example.com/a1"), folder: "Folder A"),
-            .init(title: "A2", url: u("https://example.com/a2"), folder: "Folder A"),
-            .init(title: "Home", url: u("https://example.org/"), folder: nil),
+            .tab(.init(title: "Docs", url: u("https://example.com/docs"))),
+            .folder("Folder A", [.tab(.init(title: "Saved A1", url: u("https://example.com/a1"))),
+                                 .tab(.init(title: "A2", url: u("https://example.com/a2")))]),
+            .tab(.init(title: "Home", url: u("https://example.org/"))),
         ])
         // Unpinned (Today) tabs and favourites are not imported.
         let sidebar = try ArcImporter.read(contentsOf: fixture("normal"))
         XCTAssertEqual(sidebar.spaces[0].unpinnedTabCount, 2)
-        XCTAssertEqual(sp.map(\.pinned.count), sidebar.spaces.map(\.pinnedTabCount))
+        XCTAssertEqual(sp.map(\.tabs.count), sidebar.spaces.map(\.pinnedTabCount))
         let favURLs = Set(sidebar.favoritesByProfile.values.joined().flatMap(\.flattenedTabs).map(\.url))
         let pinnedURLs = Set(sidebar.spaces.flatMap(\.flattenedPinnedTabs).map(\.url))
-        XCTAssertEqual(Set(sp.flatMap(\.pinned).map(\.url)), pinnedURLs)
-        XCTAssertTrue(favURLs.subtracting(pinnedURLs).isDisjoint(with: Set(sp.flatMap(\.pinned).map(\.url))))
+        XCTAssertEqual(Set(sp.flatMap(\.tabs).map(\.url)), pinnedURLs)
+        XCTAssertTrue(favURLs.subtracting(pinnedURLs).isDisjoint(with: Set(sp.flatMap(\.tabs).map(\.url))))
     }
 
-    func testNestedFoldersBecomeOuterSlashInner() throws {
+    func testNestedFoldersKeepTheirTree() throws {
         let sp = try ArcImport.read(fixture("nested"))
-        XCTAssertEqual(sp[0].pinned.map(\.title), ["L1", "L3a", "L3b", "Top"])
-        XCTAssertEqual(sp[0].pinned.map(\.folder), ["Level 1", "Level 1 / Level 2 / Level 3", "Level 1 / Level 2 / Level 3", nil])
+        var model: [String: Folder] = [:]
+        apply(sp, to: &model)
+        let root = try XCTUnwrap(model[sp[0].spec.name])
+        XCTAssertEqual(root.tabs.map(\.title), ["L1", "L3a", "L3b", "Top"])
+        let l1 = try XCTUnwrap(root.child(named: "Level 1"))
+        let l3 = try XCTUnwrap(l1.child(named: "Level 2")?.child(named: "Level 3"))
+        XCTAssertEqual(l3.tabs.map(\.title), ["L3a", "L3b"])
+        XCTAssertEqual(root.folders.map(\.name), ["Level 1", "Level 2", "Level 3", "Empty Folder"], "the empty Arc folder is kept")
+    }
+
+    func testEmptyArcFoldersAreKept() {
+        let s = ArcSidebar(formatVersion: 1, spaces: [
+            ArcSpace(id: "a", title: "S", pinned: [.folder(ArcFolder(title: "Empty", children: [
+                .folder(ArcFolder(title: "Inner", children: [])),
+            ]))]),
+        ])
+        var model: [String: Folder] = [:]
+        apply(ArcImport.spaces(from: s), to: &model)
+        let root = model["S"]!
+        XCTAssertNotNil(root.child(named: "Empty")?.child(named: "Inner"))
+        let again = apply(ArcImport.spaces(from: s), to: &model)
+        XCTAssertEqual(again.tabs, 0)
+        XCTAssertEqual(root.folders.count, 2, "a second import adds no folders")
     }
 
     func testEmojiFallsBackToFirstLetter() {
@@ -66,22 +93,32 @@ final class ArcImportTests: XCTestCase {
     func testImportTwiceAddsNothing() throws {
         for name in ["normal", "nested", "missing-fields", "empty-space"] {
             let sp = try ArcImport.read(fixture(name))
-            var model: [String: [URL]] = ["Personal": [u("https://example.com/docs")]]  // a config Space with one match
-            let first = ArcImport.plan(sp, existing: existing(model))
-            apply(first, to: &model)
-            let second = ArcImport.plan(sp, existing: existing(model))
-            XCTAssertTrue(second.newSpaces.isEmpty, name)
-            XCTAssertTrue(second.tabs.isEmpty, name)
-            for (k, v) in model { XCTAssertEqual(v.count, Set(v).count, "\(name): duplicate tab in \(k)") }
+            // A config Space with one matching tab.
+            let personal = Folder(name: "")
+            personal.items = [.tab(Tab(url: u("https://example.com/docs"), pinned: true))]
+            var model: [String: Folder] = ["Personal": personal]
+            apply(sp, to: &model)
+            let foldersBefore = model.mapValues(\.folders.count)
+            let second = apply(sp, to: &model)
+            XCTAssertEqual(second.spaces, 0, name)
+            XCTAssertEqual(second.tabs, 0, name)
+            XCTAssertEqual(model.mapValues(\.folders.count), foldersBefore, name)
+            for (k, v) in model {
+                let urls = v.tabs.compactMap(\.url)
+                XCTAssertEqual(urls.count, Set(urls).count, "\(name): duplicate tab in \(k)")
+            }
         }
     }
 
-    func testPlanMatchesSpacesByNameAndTabsByURL() throws {
+    func testMatchesSpacesByNameAndTabsByURL() throws {
         let sp = try ArcImport.read(fixture("normal"))
-        let plan = ArcImport.plan(sp, existing: ["Personal": [u("https://example.com/docs")]])
-        XCTAssertEqual(plan.newSpaces.map(\.name), ["Work"], "existing Personal is reused")
-        XCTAssertEqual(plan.tabs.filter { $0.space == "Personal" }.map(\.tab.title), ["Saved A1", "A2", "Home"])
-        XCTAssertEqual(plan.tabs.filter { $0.space == "Work" }.count, 1)
+        let personal = Folder(name: "")
+        personal.items = [.tab(Tab(url: u("https://example.com/docs"), pinned: true))]
+        var model: [String: Folder] = ["Personal": personal]
+        let r = apply(sp, to: &model)
+        XCTAssertEqual(r.spaces, 1, "existing Personal is reused")
+        XCTAssertEqual(personal.tabs.map(\.title), ["", "Saved A1", "A2", "Home"])
+        XCTAssertEqual(model["Work"]?.tabs.count, 1)
     }
 
     func testSameURLTwiceInOneSpaceIsAddedOnce() {
@@ -90,9 +127,12 @@ final class ArcImportTests: XCTestCase {
             ArcSpace(id: "a", title: "S", pinned: [a, .folder(ArcFolder(title: "F", children: [a]))]),
             ArcSpace(id: "b", title: "T", pinned: [a]),
         ])
-        let plan = ArcImport.plan(ArcImport.spaces(from: s), existing: [:])
-        XCTAssertEqual(plan.tabs.map(\.space), ["S", "T"], "once per Space, but each Space gets it")
-        XCTAssertNil(plan.tabs[0].tab.folder, "first occurrence wins")
+        var model: [String: Folder] = [:]
+        apply(ArcImport.spaces(from: s), to: &model)
+        XCTAssertEqual(model["S"]?.tabs.count, 1, "once per Space")
+        XCTAssertEqual(model["T"]?.tabs.count, 1, "but each Space gets it")
+        XCTAssertEqual(model["S"]?.items.first?.id, model["S"]?.tabs.first?.id, "first occurrence wins")
+        XCTAssertEqual(model["S"]?.child(named: "F")?.items.count, 0)
     }
 
     /// Counts for a real file when ARC_SIDEBAR_FILE is set; prints numbers only.
@@ -101,13 +141,12 @@ final class ArcImportTests: XCTestCase {
         let url = URL(fileURLWithPath: path)
         let sidebar = try ArcImporter.read(contentsOf: url)
         let sp = try ArcImport.read(url)
-        var model: [String: [URL]] = [:]
-        let first = ArcImport.plan(sp, existing: [:])
-        apply(first, to: &model)
-        let second = ArcImport.plan(sp, existing: existing(model))
-        let folders = Set(sp.flatMap { s in s.pinned.compactMap { $0.folder.map { "\(s.spec.name)\u{0}\($0)" } } })
-        print("ARC-APP spaces=\(first.newSpaces.count) tabs=\(first.tabs.count) parsedPinned=\(sidebar.pinnedTabCount) folderNames=\(folders.count) colored=\(sp.filter { $0.spec.colorHex != nil }.count) arcEmoji=\(sidebar.spaces.filter { $0.emoji != nil }.count) reimportSpaces=\(second.newSpaces.count) reimportTabs=\(second.tabs.count)")
-        XCTAssertEqual(second.tabs.count, 0)
-        XCTAssertEqual(second.newSpaces.count, 0)
+        var model: [String: Folder] = [:]
+        let first = apply(sp, to: &model)
+        let second = apply(sp, to: &model)
+        let folders = model.values.reduce(0) { $0 + $1.folders.count }
+        print("ARC-APP spaces=\(first.spaces) tabs=\(first.tabs) parsedPinned=\(sidebar.pinnedTabCount) folders=\(folders) arcFolders=\(sidebar.folderCount) colored=\(sp.filter { $0.spec.colorHex != nil }.count) arcEmoji=\(sidebar.spaces.filter { $0.emoji != nil }.count) reimportSpaces=\(second.spaces) reimportTabs=\(second.tabs)")
+        XCTAssertEqual(second.tabs, 0)
+        XCTAssertEqual(second.spaces, 0)
     }
 }

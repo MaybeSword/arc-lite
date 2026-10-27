@@ -473,25 +473,74 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     func togglePin(_ tab: Tab) {
         guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
-        if tab.pinned {
-            sp.pinned.removeAll { $0 === tab }; tab.pinned = false; tab.pinnedURL = nil; tab.folder = nil; sp.today.append(tab)
-        } else {
-            sp.today.removeAll { $0 === tab }; tab.pinned = true; tab.pinnedURL = tab.url; sp.pinned.append(tab)
+        sp.move(tab.id, to: tab.pinned ? .today(index: 0) : .pinned(folder: nil, index: sp.root.items.count))
+        sidebar.rebuild()
+        scheduleSave()
+    }
+
+    // MARK: Sidebar editing (drag and drop, folders)
+
+    /// Moves a tab or folder to a place in `space`. A tab from another Space changes Spaces first.
+    func moveItem(_ id: UUID, to place: DropPlace, in space: Space) {
+        if !space.allTabs.contains(where: { $0.id == id }) && space.root.folder(id) == nil {
+            guard let tab = spaces.flatMap(\.allTabs).first(where: { $0.id == id }),
+                  let i = spaces.firstIndex(where: { $0 === space }) else { return }
+            move(tab, toSpace: i)
         }
+        guard space.move(id, to: place) else { return }
+        sidebar.rebuild()
+        scheduleSave()
+    }
+
+    /// Opens a link dropped on the sidebar where it was dropped.
+    func openTab(url: URL, at place: DropPlace, in space: Space) {
+        let t = Tab(url: url)
+        space.insert(t, at: place)
+        if space === activeSpace { select(t) } else { sidebar.rebuild(); scheduleSave() }
+    }
+
+    /// Makes a folder and starts renaming it. With `holding`, the tab moves into it (and is pinned).
+    @discardableResult
+    func newFolder(in space: Space, parent: UUID? = nil, holding tab: UUID? = nil) -> Folder {
+        let level = tab.flatMap { space.root.parent(of: $0)?.folder.id } ?? parent
+        let f = space.newFolder(named: space.unusedFolderName(in: level), in: parent, holding: tab)
+        if space !== activeSpace, let i = spaces.firstIndex(where: { $0 === space }) { switchSpace(to: i) }
+        if config.bool("sidebar-auto-hide") && !sidebarShown { setSidebar(shown: true) }
+        sidebar.beginRename(f)
+        scheduleSave()
+        return f
+    }
+
+    func renameFolder(_ f: Folder, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return }
+        f.name = n
+        sidebar.rebuild()
+        scheduleSave()
+    }
+
+    func toggleFolder(_ f: Folder) {
+        f.collapsed.toggle()
+        sidebar.rebuild()
+        scheduleSave()
+    }
+
+    /// Deletes a folder; its tabs and folders take its place.
+    func deleteFolder(_ f: Folder, in space: Space) {
+        space.removeFolderKeepingItems(f.id)
         sidebar.rebuild()
         scheduleSave()
     }
 
     func move(_ tab: Tab, toSpace i: Int) {
         guard spaces.indices.contains(i), let from = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
-        from.pinned.removeAll { $0 === tab }; from.today.removeAll { $0 === tab }
-        tab.folder = nil
+        from.detach(tab.id)
         if from.activeTabID == tab.id { from.activeTabID = (from.pinned + from.today).last?.id }
         // The page belongs to the old Space's cookie jar, so it reloads in the new one (without the
         // history saved at discard, which belongs to the old jar too).
         destroy(tab)
         tab.savedInteraction = nil
-        if tab.pinned { spaces[i].pinned.append(tab) } else { spaces[i].today.append(tab) }
+        spaces[i].insert(tab, at: tab.pinned ? .pinned(folder: nil, index: spaces[i].root.items.count) : .today(index: 0))
         showActiveTab()
         scheduleSave()
     }
@@ -746,10 +795,15 @@ final class BrowserController: NSObject, NSWindowDelegate {
         func make(_ st: SavedState.SavedTab, pinned: Bool) -> Tab? {
             guard let u = URL(string: st.url) else { return nil }
             let t = Tab(url: u, title: st.title, pinned: pinned, lastActive: st.lastActive ?? Date())
-            if pinned { t.pinnedURL = st.pinnedURL.flatMap(URL.init(string:)) ?? u; t.folder = st.folder }
+            if pinned { t.pinnedURL = st.pinnedURL.flatMap(URL.init(string:)) ?? u }
             return t
         }
-        s.pinned = saved.pinned.compactMap { make($0, pinned: true) }
+        s.root.items = []
+        if let tree = saved.pinnedTree {
+            SavedState.restoreTree(tree, into: s.root) { make($0, pinned: true) }
+        } else {
+            SavedState.restoreFlat(saved.pinned, into: s.root) { make($0, pinned: true) }
+        }
         if config.bool("restore-session") { s.today = saved.today.compactMap { make($0, pinned: false) } }
         if let i = saved.activeIndex, s.allTabs.indices.contains(i) { s.activeTabID = s.allTabs[i].id }
     }
@@ -764,11 +818,14 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func saveNow() {
         for s in spaces {
             func st(_ t: Tab) -> SavedState.SavedTab {
-                .init(url: t.url?.absoluteString ?? "about:blank", title: t.title, pinnedURL: t.pinnedURL?.absoluteString,
-                      lastActive: t.lastActive, folder: t.folder)
+                // The folder path is only for older builds reading the flat list.
+                let path = s.depth(of: t.id) > 0 ? s.root.parent(of: t.id).map { s.path(of: $0.folder) } : nil
+                return .init(url: t.url?.absoluteString ?? "about:blank", title: t.title, pinnedURL: t.pinnedURL?.absoluteString,
+                             lastActive: t.lastActive, folder: path?.replacingOccurrences(of: " › ", with: " / "))
             }
             state.spaces[s.spec.name] = .init(pinned: s.pinned.map(st), today: s.today.map(st),
-                                              activeIndex: s.allTabs.firstIndex { $0.id == s.activeTabID })
+                                              activeIndex: s.allTabs.firstIndex { $0.id == s.activeTabID },
+                                              pinnedTree: SavedState.savedTree(s.root, saveTab: st))
         }
         state.activeSpace = activeSpace.spec.name
         state.save()
@@ -780,22 +837,18 @@ final class BrowserController: NSObject, NSWindowDelegate {
         guard let path = config.path("arc-import-path") else { return }
         do {
             let imported = try ArcImport.read(path)
-            let existing = Dictionary(spaces.map { ($0.spec.name, Set($0.pinned.compactMap(\.pinnedURL))) },
-                                      uniquingKeysWith: { a, b in a.union(b) })
-            let plan = ArcImport.plan(imported, existing: existing)
-            if !plan.newSpaces.isEmpty {
-                state.extraSpaces.append(contentsOf: plan.newSpaces)
+            let newSpaces = ArcImport.newSpaces(imported, existing: Set(spaces.map(\.spec.name)))
+            if !newSpaces.isEmpty {
+                state.extraSpaces.append(contentsOf: newSpaces)
                 syncSpaces()
             }
             var added = 0
-            for (name, p) in plan.tabs {
+            for sp in imported {
                 // A new Space may have come back with tabs from an earlier session (state.json or this
-                // session's removed Spaces): don't pin the same URL twice.
-                guard let target = spaces.first(where: { $0.spec.name == name }),
-                      !target.pinned.contains(where: { $0.pinnedURL == p.url }) else { continue }
-                let t = Tab(url: p.url, title: p.title, pinned: true)
-                t.folder = p.folder
-                target.pinned.append(t); added += 1
+                // session's removed Spaces), so match against what the Space holds now.
+                guard let target = spaces.first(where: { $0.spec.name == sp.spec.name }) else { continue }
+                var have = Set(target.pinned.compactMap(\.pinnedURL))
+                added += ArcImport.merge(sp.pinned, into: target.root, pinnedURLs: &have)
             }
             applyTheme()
             saveNow()

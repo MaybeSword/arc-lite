@@ -41,8 +41,6 @@ final class Tab {
     var pinned: Bool
     /// Where a pinned tab returns when it is closed (Arc behavior).
     var pinnedURL: URL?
-    /// Pinned folder this tab sits in (nested folders are named "Outer / Inner").
-    var folder: String?
     var webView: WKWebView?
     var lastActive: Date
     var frozen = false
@@ -72,20 +70,25 @@ final class Tab {
 
 final class Space {
     var spec: SpaceSpec
-    var pinned: [Tab] = []
+    /// Pinned tabs and folders.
+    let root = Folder(name: "")
     var today: [Tab] = []
     var activeTabID: UUID?
 
     init(spec: SpaceSpec) { self.spec = spec }
 
+    /// Pinned tabs in sidebar order, folders flattened.
+    var pinned: [Tab] { root.tabs }
     var allTabs: [Tab] { pinned + today }
     var activeTab: Tab? { allTabs.first { $0.id == activeTabID } }
 }
 
 /// What is saved between launches (~/Library/Application Support/ArcLite/state.json).
 struct SavedState: Codable {
-    struct SavedTab: Codable { var url: String; var title: String; var pinnedURL: String?; var lastActive: Date?; var folder: String? }
-    struct SavedSpace: Codable { var pinned: [SavedTab]; var today: [SavedTab]; var activeIndex: Int? }
+    struct SavedTab: Codable, Equatable { var url: String; var title: String; var pinnedURL: String?; var lastActive: Date?; var folder: String? }
+    /// `pinned` is flat with "Outer / Inner" folder names, so older builds can still read the file;
+    /// `pinnedTree` keeps the real folder tree, empty and collapsed folders included.
+    struct SavedSpace: Codable { var pinned: [SavedTab]; var today: [SavedTab]; var activeIndex: Int?; var pinnedTree: [SavedNode]? = nil }
     var spaces: [String: SavedSpace] = [:]
     var activeSpace: String?
     /// Spaces created by Arc import (config spaces always come first).

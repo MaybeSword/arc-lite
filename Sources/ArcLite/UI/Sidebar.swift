@@ -19,15 +19,24 @@ final class SidebarView: NSView {
     private var leftGroup: ToolbarGroup!
     private var navGroup: ToolbarGroup!
     private var rows: [UUID: TabRow] = [:]
+    private var folderRows: [UUID: FolderRow] = [:]
     private var listIdentity: [ObjectIdentifier] = []
-    /// Collapsed pinned folders, keyed "Space/Folder". Kept for the session.
-    private var collapsedFolders: Set<String> = []
     private var style = UIStyle.current
+    /// The "Pinned" label and the "New Tab" row, which are also drop targets.
+    private var pinnedHeader: NSView?
+    private var newTabRow: NSView?
+    /// True while something is dragged over the sidebar: the Pinned section shows even when empty.
+    private var dragActive = false
+    private let dropLine = NSView()
+    private weak var dropFolder: FolderRow?
 
     /// Set by the browser on layout: height of the title bar and right edge of the window buttons
     /// (0 when there are none, e.g. full screen or sidebar on the right).
     var titlebarHeight: CGFloat = 52 { didSet { if titlebarHeight != oldValue { needsLayout = true } } }
     var trafficLightsMaxX: CGFloat = 0 { didSet { if trafficLightsMaxX != oldValue { needsLayout = true } } }
+
+    /// The Space this sidebar shows.
+    var space: Space { browser.activeSpace }
 
     init(browser: BrowserController) {
         self.browser = browser
@@ -62,16 +71,21 @@ final class SidebarView: NSView {
         list.alignment = .leading
         list.spacing = 2
         list.translatesAutoresizingMaskIntoConstraints = false
+        dropLine.wantsLayer = true
+        dropLine.layer?.cornerRadius = 1
+        dropLine.isHidden = true
 
         switcher.orientation = .horizontal
         switcher.spacing = 6
 
         for v in [leftGroup!, navGroup!, addressBar, spaceTitle, scroll, switcher] as [NSView] { addSubview(v) }
+        list.addSubview(dropLine)
         NSLayoutConstraint.activate([
             list.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             list.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             list.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         ])
+        registerForDraggedTypes([.sidebarItem, .URL])
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -120,13 +134,13 @@ final class SidebarView: NSView {
 
     var uiFont: NSFont { style.font }
 
-    /// Brings everything up to date with the browser state. Rows are reused per tab, so hover
-    /// state survives title and favicon updates.
+    /// Brings everything up to date with the browser state. Rows are reused per tab and folder, so
+    /// hover state and a folder rename in progress survive title and favicon updates.
     func rebuild() {
         style = UIStyle.current
         let theme = browser.theme
         let c = browser.config
-        let space = browser.activeSpace
+        let space = self.space
         let spaceColor = theme.spaceColor(browser.activeSpaceIndex)
 
         glass.apply(config: c, theme: theme, spaceColor: spaceColor)
@@ -135,47 +149,60 @@ final class SidebarView: NSView {
         sidebarButton.image = NSImage(systemSymbolName: right ? "sidebar.right" : "sidebar.left", accessibilityDescription: "Toggle Sidebar")
         leftGroup.apply(style: style, theme: theme)
         navGroup.apply(style: style, theme: theme)
+        dropLine.layer?.backgroundColor = spaceColor.cgColor
 
         spaceTitle.stringValue = "\(space.spec.emoji)  \(space.spec.name)"
         spaceTitle.font = style.spaceTitleFont
         spaceTitle.textColor = Contrast.ensure(spaceColor, on: theme.background, ratio: c.cgFloat("min-text-contrast"))
 
-        // Rows, reused by tab id.
+        // Rows, reused by tab and folder id.
         let alive = Set(space.allTabs.map(\.id))
         rows = rows.filter { alive.contains($0.key) }
-        func row(_ tab: Tab) -> TabRow {
+        let aliveFolders = Set(space.root.folders.map(\.id))
+        folderRows = folderRows.filter { aliveFolders.contains($0.key) }
+        func row(_ tab: Tab, depth: Int) -> TabRow {
             let r = rows[tab.id] ?? TabRow(tab: tab, browser: browser)
             rows[tab.id] = r
-            r.update(style: style, theme: theme, active: tab.id == space.activeTabID, accent: spaceColor)
+            r.update(style: style, theme: theme, active: tab.id == space.activeTabID, accent: spaceColor, depth: depth)
             return r
         }
         var views: [NSView] = []
-        if !space.pinned.isEmpty {
-            views.append(sectionLabel("Pinned", theme: theme))
-            views += space.pinned.filter { $0.folder == nil }.map(row)
-            var folders: [String] = []
-            for t in space.pinned { if let f = t.folder, !folders.contains(f) { folders.append(f) } }
-            for f in folders {
-                let key = "\(space.spec.name)/\(f)"
-                let open = !collapsedFolders.contains(key)
-                views.append(FolderRow(title: f, open: open, style: style, theme: theme) { [weak self] in
-                    if open { self?.collapsedFolders.insert(key) } else { self?.collapsedFolders.remove(key) }
-                    self?.rebuild()
-                })
-                // A collapsed folder still shows its selected tab, like Arc.
-                views += space.pinned.filter { $0.folder == f && (open || $0.id == space.activeTabID) }.map(row)
+        // A collapsed folder still shows its selected tab, like Arc.
+        func addPinned(_ folder: Folder, depth: Int, hidden: Bool) {
+            for item in folder.items {
+                switch item {
+                case .tab(let t):
+                    if !hidden || t.id == space.activeTabID { views.append(row(t, depth: depth)) }
+                case .folder(let f):
+                    if !hidden {
+                        let r = folderRows[f.id] ?? FolderRow(folder: f, browser: browser)
+                        folderRows[f.id] = r
+                        r.update(style: style, theme: theme, depth: depth)
+                        views.append(r)
+                    }
+                    addPinned(f, depth: depth + 1, hidden: hidden || f.collapsed)
+                }
             }
+        }
+        pinnedHeader = nil
+        if !space.root.items.isEmpty || dragActive {
+            let header = sectionLabel("Pinned", theme: theme)
+            pinnedHeader = header
+            views.append(header)
+            addPinned(space.root, depth: 0, hidden: false)
             views.append(SeparatorRow(color: theme.foreground.withAlphaComponent(theme.dark ? 0.14 : 0.10), inset: style.sidebarPadding))
         }
-        views.append(ActionRow(title: "New Tab", symbol: "plus", style: style, color: theme.secondaryForeground) { [weak browser] in
+        let newTab = ActionRow(title: "New Tab", symbol: "plus", style: style, color: theme.secondaryForeground) { [weak browser] in
             browser?.perform("new-tab")
-        })
-        views += space.today.reversed().map(row)
+        }
+        newTabRow = newTab
+        views.append(newTab)
+        views += space.today.reversed().map { row($0, depth: 0) }
 
-        // Swap the stack contents only when the set or order of tabs changed; the small
+        // Swap the stack contents only when the set or order of rows changed; the small
         // decoration rows are rebuilt with them so their colors follow the theme.
-        let identity = views.compactMap { $0 as? TabRow }.map { ObjectIdentifier($0) } + [ObjectIdentifier(space)]
-        list.arrangedSubviews.filter { !($0 is TabRow) }.forEach { $0.removeFromSuperview() }
+        let identity = views.compactMap { $0 is TabRow || $0 is FolderRow ? ObjectIdentifier($0) : nil } + [ObjectIdentifier(space)]
+        list.arrangedSubviews.filter { !($0 is TabRow || $0 is FolderRow) }.forEach { $0.removeFromSuperview() }
         if identity != listIdentity { list.arrangedSubviews.forEach { $0.removeFromSuperview() } }
         for (i, v) in views.enumerated() {
             if v.superview === list, list.arrangedSubviews.firstIndex(of: v) == i { continue }
@@ -188,11 +215,23 @@ final class SidebarView: NSView {
         switcher.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, s) in browser.spaces.enumerated() {
             let b = SpaceButton(space: s, index: i, active: i == browser.activeSpaceIndex, color: theme.spaceColor(i),
-                                theme: theme, style: style, target: self, action: #selector(spaceClicked(_:)))
+                                theme: theme, style: style, browser: browser)
             switcher.addArrangedSubview(b)
         }
         updateAddress()
         needsLayout = true
+    }
+
+    /// Starts editing a folder's name in place (a new folder, or Rename Folder).
+    func beginRename(_ folder: Folder) {
+        // Open the folders around it so its row is on screen.
+        var cur = folder.id
+        while let (p, _) = space.root.parent(of: cur), p !== space.root { p.collapsed = false; cur = p.id }
+        rebuild()
+        layoutSubtreeIfNeeded()
+        guard let r = folderRows[folder.id] else { return }
+        r.scrollToVisible(r.bounds)
+        r.beginRename()
     }
 
     private func sectionLabel(_ s: String, theme: ResolvedTheme) -> NSView {
@@ -210,17 +249,144 @@ final class SidebarView: NSView {
         return wrap
     }
 
-    @objc private func spaceClicked(_ sender: NSButton) { browser.switchSpace(to: sender.tag) }
+    // MARK: Menu (empty area)
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let m = NSMenu()
+        m.addItem(withTitle: "New Tab", action: #selector(newTabFromMenu), keyEquivalent: "").target = self
+        m.addItem(withTitle: "New Folder", action: #selector(newFolderFromMenu), keyEquivalent: "").target = self
+        return m
+    }
+
+    @objc private func newTabFromMenu() { browser.perform("new-tab") }
+    @objc private func newFolderFromMenu() { browser.newFolder(in: space) }
+
+    // MARK: Drop target
+
+    /// Where a drop at `p` (list coordinates) lands, where to draw the insertion line, and which
+    /// folder row to highlight. nil = not a valid place for that item.
+    private func dropTarget(at p: NSPoint, item: UUID?) -> (place: DropPlace, lineY: CGFloat?, depth: Int, folder: FolderRow?)? {
+        let space = self.space
+        let draggedFolder = item.flatMap { space.root.folder($0) }.flatMap { $0 === space.root ? nil : $0 }
+        func pinnedSpot(beside id: UUID, after: Bool, y: CGFloat) -> (DropPlace, CGFloat?, Int, FolderRow?)? {
+            guard let (f, i) = space.root.parent(of: id) else { return nil }
+            if let d = draggedFolder, d.folder(f.id) != nil { return nil }
+            return (.pinned(folder: f === space.root ? nil : f.id, index: after ? i + 1 : i), y, space.depth(of: id), nil)
+        }
+        let views = list.arrangedSubviews
+        guard let v = views.first(where: { p.y < $0.frame.maxY }) else {
+            return draggedFolder == nil ? (.today(index: space.today.count), views.last?.frame.maxY, 0, nil) : nil
+        }
+        let f = v.frame
+        let after = p.y > f.midY
+        switch v {
+        case let r as TabRow where r.tab.pinned:
+            return pinnedSpot(beside: r.tab.id, after: after, y: after ? f.maxY : f.minY)
+        case let r as TabRow:
+            guard draggedFolder == nil, let i = Array(space.today.reversed()).firstIndex(where: { $0 === r.tab }) else { return nil }
+            return (.today(index: after ? i + 1 : i), after ? f.maxY : f.minY, 0, nil)
+        case let r as FolderRow:
+            let folder = r.folder
+            if let d = draggedFolder, d.folder(folder.id) != nil { return nil }
+            let rel = (p.y - f.minY) / max(f.height, 1)
+            if rel < 0.25 { return pinnedSpot(beside: folder.id, after: false, y: f.minY) }
+            if rel > 0.75 && (folder.collapsed || folder.items.isEmpty) { return pinnedSpot(beside: folder.id, after: true, y: f.maxY) }
+            if rel > 0.75 { return (.pinned(folder: folder.id, index: 0), f.maxY, r.depth + 1, nil) }
+            return (.pinned(folder: folder.id, index: folder.items.count), nil, 0, r)
+        default:
+            if v === pinnedHeader { return (.pinned(folder: nil, index: 0), f.maxY, 0, nil) }
+            if v === newTabRow || pinnedHeader == nil || v.frame.minY > (newTabRow?.frame.minY ?? 0) {
+                return draggedFolder == nil ? (.today(index: 0), f.maxY, 0, nil) : nil
+            }
+            // The separator under the pinned tabs: the end of the pinned root.
+            return (.pinned(folder: nil, index: space.root.items.count), f.minY, 0, nil)
+        }
+    }
+
+    private func draggedItem(_ info: NSDraggingInfo) -> UUID? {
+        info.draggingPasteboard.string(forType: .sidebarItem).flatMap(UUID.init(uuidString:))
+    }
+
+    private func updateDrop(_ info: NSDraggingInfo) -> NSDragOperation {
+        if !dragActive { dragActive = true; rebuild(); layoutSubtreeIfNeeded() }
+        autoscroll(info)
+        let p = list.convert(info.draggingLocation, from: nil)
+        let item = draggedItem(info)
+        let target = dropTarget(at: p, item: item)
+        dropFolder?.dropHighlight = false
+        dropFolder = target?.folder
+        dropFolder?.dropHighlight = true
+        if let t = target, let y = t.lineY {
+            let x = style.sidebarPadding / 2 + CGFloat(min(t.depth, 4)) * (style.iconSize + 4)
+            dropLine.frame = NSRect(x: x, y: y - 1, width: max(0, list.bounds.width - x - style.sidebarPadding / 2), height: 2)
+            dropLine.isHidden = false
+        } else {
+            dropLine.isHidden = true
+        }
+        guard target != nil else { return [] }
+        return item != nil ? .move : .copy
+    }
+
+    /// Scrolls the tab list when a drag nears its top or bottom edge.
+    private func autoscroll(_ info: NSDraggingInfo) {
+        let p = scroll.convert(info.draggingLocation, from: nil)
+        let edge: CGFloat = 24
+        let clip = scroll.contentView
+        var origin = clip.bounds.origin
+        if p.y < edge { origin.y -= 8 } else if p.y > scroll.bounds.height - edge { origin.y += 8 } else { return }
+        origin.y = min(max(0, origin.y), max(0, list.frame.height - clip.bounds.height))
+        clip.scroll(to: origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    private func endDrag() {
+        dropLine.isHidden = true
+        dropFolder?.dropHighlight = false
+        dropFolder = nil
+        if dragActive { dragActive = false; rebuild() }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { updateDrop(sender) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { updateDrop(sender) }
+    override func draggingExited(_ sender: NSDraggingInfo?) { endDrag() }
+    override func draggingEnded(_ sender: NSDraggingInfo) { endDrag() }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let p = list.convert(sender.draggingLocation, from: nil)
+        let item = draggedItem(sender)
+        guard let target = dropTarget(at: p, item: item) else { endDrag(); return false }
+        let space = self.space
+        endDrag()
+        if let item {
+            browser.moveItem(item, to: target.place, in: space)
+        } else if let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
+            // Links dragged in from a page or another app open where they were dropped.
+            for u in urls.reversed() where ["http", "https", "file"].contains(u.scheme?.lowercased() ?? "") {
+                browser.openTab(url: u, at: target.place, in: space)
+            }
+        } else {
+            return false
+        }
+        return true
+    }
+}
+
+extension NSPasteboard.PasteboardType {
+    /// A tab or folder dragged in the sidebar: its id.
+    static let sidebarItem = NSPasteboard.PasteboardType("dev.arclite.sidebar-item")
 }
 
 /// Space switcher button: the Space emoji in a circle filled with the Space color when active.
+/// A tab dropped on it moves to that Space.
 final class SpaceButton: NSButton {
+    private unowned let browser: BrowserController
     private var hovering = false { didSet { update() } }
     private let active: Bool
     private let color: NSColor
     private let theme: ResolvedTheme
 
-    init(space: Space, index: Int, active: Bool, color: NSColor, theme: ResolvedTheme, style: UIStyle, target: AnyObject, action: Selector) {
+    init(space: Space, index: Int, active: Bool, color: NSColor, theme: ResolvedTheme, style: UIStyle, browser: BrowserController) {
+        self.browser = browser
         self.active = active
         self.color = color
         self.theme = theme
@@ -228,8 +394,8 @@ final class SpaceButton: NSButton {
         title = space.spec.emoji
         tag = index
         toolTip = "\(space.spec.name) (⌃\(index + 1))"
-        self.target = target
-        self.action = action
+        target = self
+        action = #selector(clicked)
         isBordered = false
         font = .systemFont(ofSize: style.font.pointSize + 1)
         wantsLayer = true
@@ -240,7 +406,35 @@ final class SpaceButton: NSButton {
         heightAnchor.constraint(equalToConstant: style.controlHeight).isActive = true
         setAccessibilityLabel(space.spec.name)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+        registerForDraggedTypes([.sidebarItem, .URL])
         update()
+    }
+
+    @objc private func clicked() { browser.switchSpace(to: tag) }
+
+    private func droppedTab(_ info: NSDraggingInfo) -> Tab? {
+        guard let id = info.draggingPasteboard.string(forType: .sidebarItem).flatMap(UUID.init(uuidString:)) else { return nil }
+        return browser.spaces.flatMap(\.allTabs).first { $0.id == id }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let tab = droppedTab(sender)
+        let isURL = tab == nil && sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self])
+        // Folders and tabs already in this Space have nothing to do here.
+        guard isURL || (tab != nil && browser.spaces.firstIndex(where: { $0.allTabs.contains { $0 === tab } }) != tag) else { return [] }
+        hovering = true
+        return tab != nil ? .move : .copy
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { hovering = false }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        hovering = false
+        if let t = droppedTab(sender) { browser.move(t, toSpace: tag); return true }
+        guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty else { return false }
+        for u in urls where ["http", "https", "file"].contains(u.scheme?.lowercased() ?? "") {
+            browser.openTab(url: u, in: browser.spaces[tag], select: false)
+        }
+        return true
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -280,11 +474,80 @@ final class SeparatorRow: NSView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
+/// A sidebar row that can be dragged (a tab or a folder). Click actions run on mouse up, so a drag
+/// never selects or toggles anything.
+class DraggableRow: NSView, NSDraggingSource {
+    unowned let browser: BrowserController
+    private var downPoint: NSPoint?
+    private var dragging = false
+
+    init(browser: BrowserController) {
+        self.browser = browser
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// The tab or folder id written to the pasteboard.
+    var dragID: UUID { fatalError("subclass") }
+    /// Also written, so a tab dropped in another app is its link.
+    var dragURL: URL? { nil }
+    func clicked(count: Int) {}
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// Clicks on the icon and title belong to the row; the close button and a name being edited keep theirs.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let v = super.hitTest(point) else { return nil }
+        return v is NSButton || v is NSTextView || (v as? NSTextField)?.isEditable == true ? v : self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        downPoint = event.locationInWindow
+        dragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !dragging, let d = downPoint, hypot(event.locationInWindow.x - d.x, event.locationInWindow.y - d.y) > 4 else { return }
+        dragging = true
+        let item = NSPasteboardItem()
+        item.setString(dragID.uuidString, forType: .sidebarItem)
+        if let u = dragURL {
+            item.setString(u.absoluteString, forType: .URL)
+            item.setString(u.absoluteString, forType: .string)
+        }
+        let di = NSDraggingItem(pasteboardWriter: item)
+        di.setDraggingFrame(bounds, contents: snapshot())
+        beginDraggingSession(with: [di], event: event, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { downPoint = nil }
+        if !dragging && downPoint != nil { clicked(count: event.clickCount) }
+    }
+
+    private func snapshot() -> NSImage {
+        let img = NSImage(size: bounds.size)
+        if let rep = bitmapImageRepForCachingDisplay(in: bounds) {
+            cacheDisplay(in: bounds, to: rep)
+            img.addRepresentation(rep)
+        }
+        return img
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? .move : .copy
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        dragging = false
+        downPoint = nil
+    }
+}
+
 /// One tab in the sidebar. Card style: the selected tab is a raised card (Safari, Arc).
 /// List style: a flat tinted highlight (Finder).
-final class TabRow: NSView {
+final class TabRow: DraggableRow {
     let tab: Tab
-    unowned let browser: BrowserController
     private let icon = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private let close = ToolbarButton(symbol: "xmark", label: "Close Tab", target: nil, action: #selector(closeTab))
@@ -298,8 +561,7 @@ final class TabRow: NSView {
 
     init(tab: Tab, browser: BrowserController) {
         self.tab = tab
-        self.browser = browser
-        super.init(frame: .zero)
+        super.init(browser: browser)
         wantsLayer = true
         layer?.cornerCurve = .continuous
         layer?.shadowColor = NSColor.black.cgColor
@@ -326,7 +588,10 @@ final class TabRow: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(style: UIStyle, theme: ResolvedTheme, active: Bool, accent: NSColor) {
+    override var dragID: UUID { tab.id }
+    override var dragURL: URL? { tab.url }
+
+    func update(style: UIStyle, theme: ResolvedTheme, active: Bool, accent: NSColor, depth: Int) {
         self.style = style
         self.theme = theme
         self.active = active
@@ -339,7 +604,7 @@ final class TabRow: NSView {
         sizeConstraints = [icon.widthAnchor.constraint(equalToConstant: style.iconSize),
                            icon.heightAnchor.constraint(equalToConstant: style.iconSize),
                            icon.leadingAnchor.constraint(equalTo: leadingAnchor,
-                                                         constant: inset + 2 + (tab.folder != nil && tab.pinned ? style.iconSize + 4 : 0)),
+                                                         constant: inset + 2 + CGFloat(min(depth, 4)) * (style.iconSize + 4)),
                            close.widthAnchor.constraint(equalToConstant: closeSize),
                            close.heightAnchor.constraint(equalToConstant: closeSize),
                            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -((style.rowHeight - closeSize) / 2).rounded())]
@@ -395,12 +660,11 @@ final class TabRow: NSView {
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 1 { browser.select(tab) }
-    }
-    override var mouseDownCanMoveWindow: Bool { false }
+    override func clicked(count: Int) { if count == 1 { browser.select(tab) } }
     override func otherMouseUp(with event: NSEvent) { browser.close(tab) }
     @objc private func closeTab() { browser.close(tab) }
+
+    private var space: Space? { browser.spaces.first { $0.allTabs.contains { $0 === tab } } }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let m = NSMenu()
@@ -409,8 +673,21 @@ final class TabRow: NSView {
         if tab.webView != nil {
             m.addItem(withTitle: "Unload from Memory", action: #selector(unload), keyEquivalent: "").target = self
         }
-        if tab.folder != nil {
-            m.addItem(withTitle: "Remove from Folder", action: #selector(removeFromFolder), keyEquivalent: "").target = self
+        m.addItem(.separator())
+        m.addItem(withTitle: "Add to New Folder", action: #selector(addToNewFolder), keyEquivalent: "").target = self
+        if let space {
+            let move = NSMenuItem(title: "Move to Folder", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            let top = sub.addItem(withTitle: "Pinned (no folder)", action: #selector(moveToFolder(_:)), keyEquivalent: "")
+            top.target = self
+            top.isEnabled = !(tab.pinned && space.depth(of: tab.id) == 0)
+            for f in space.root.folders {
+                let it = sub.addItem(withTitle: space.path(of: f), action: #selector(moveToFolder(_:)), keyEquivalent: "")
+                it.representedObject = f.id; it.target = self
+                it.isEnabled = space.root.parent(of: tab.id)?.folder !== f
+            }
+            move.submenu = sub
+            m.addItem(move)
         }
         let move = NSMenuItem(title: "Move to Space", action: nil, keyEquivalent: "")
         let sub = NSMenu()
@@ -431,61 +708,161 @@ final class TabRow: NSView {
         NSPasteboard.general.setString(tab.url?.absoluteString ?? "", forType: .string)
     }
     @objc private func unload() { browser.discard(tab) }
-    @objc private func removeFromFolder() { tab.folder = nil; browser.sidebar.rebuild(); browser.scheduleSave() }
+    @objc private func addToNewFolder() { if let space { browser.newFolder(in: space, holding: tab.id) } }
+    @objc private func moveToFolder(_ sender: NSMenuItem) {
+        guard let space else { return }
+        let f = (sender.representedObject as? UUID).flatMap { space.root.folder($0) } ?? space.root
+        browser.moveItem(tab.id, to: .pinned(folder: f === space.root ? nil : f.id, index: f.items.count), in: space)
+    }
     @objc private func moveTo(_ sender: NSMenuItem) { browser.move(tab, toSpace: sender.tag) }
 }
 
-/// A pinned folder header: disclosure chevron, folder icon and name. Click to fold.
-final class FolderRow: NSView {
-    private let action: () -> Void
-    private let hoverColor: NSColor
-    private let style: UIStyle
-    private var hovering = false {
-        didSet { style.animate { [self] in layer?.backgroundColor = hovering ? hoverColor.withAlphaComponent(0.08).cgColor : nil } }
-    }
+/// A pinned folder: folder icon, name and disclosure chevron. Click to fold, double-click or the
+/// menu to rename in place.
+final class FolderRow: DraggableRow, NSTextFieldDelegate {
+    let folder: Folder
+    private(set) var depth = 0
+    private let chevron = NSImageView()
+    private let icon = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private var style = UIStyle.current
+    private var hoverColor: NSColor = .labelColor
+    private var accent: NSColor = .controlAccentColor
+    private var indent: NSLayoutConstraint!
+    private var height: NSLayoutConstraint!
+    private var trail: NSLayoutConstraint!
+    private var renaming = false
+    private var hovering = false { didSet { updateBackground() } }
+    /// Set while a dragged tab would drop into this folder.
+    var dropHighlight = false { didSet { if dropHighlight != oldValue { updateBackground() } } }
 
-    init(title: String, open: Bool, style: UIStyle, theme: ResolvedTheme, action: @escaping () -> Void) {
-        self.action = action
-        self.hoverColor = theme.foreground
-        self.style = style
-        super.init(frame: .zero)
+    init(folder: Folder, browser: BrowserController) {
+        self.folder = folder
+        super.init(browser: browser)
         wantsLayer = true
-        layer?.cornerRadius = style.rowRadius
         layer?.cornerCurve = .continuous
-        heightAnchor.constraint(equalToConstant: style.rowHeight).isActive = true
-        let symbolConfig = NSImage.SymbolConfiguration(pointSize: style.font.pointSize, weight: .medium)
-        let chevron = NSImageView(image: NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: max(style.font.pointSize - 4, 8), weight: .bold)) ?? NSImage())
-        chevron.contentTintColor = theme.secondaryForeground
-        let icon = NSImageView(image: NSImage(systemSymbolName: open ? "folder" : "folder.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(symbolConfig) ?? NSImage())
-        icon.contentTintColor = theme.secondaryForeground
-        let l = NSTextField(labelWithString: title)
-        l.font = style.font
-        l.textColor = theme.foreground
-        l.lineBreakMode = .byTruncatingTail
-        l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for v in [chevron, icon, l] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
-        let inset = ((style.rowHeight - style.iconSize) / 2).rounded()
+        label.lineBreakMode = .byTruncatingTail
+        label.delegate = self
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for v in [chevron, icon, label] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        indent = icon.leadingAnchor.constraint(equalTo: leadingAnchor)
+        height = heightAnchor.constraint(equalToConstant: 30)
+        trail = chevron.trailingAnchor.constraint(equalTo: trailingAnchor)
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset + 2),
+            indent, height, trail,
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: style.iconSize),
-            l.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
-            l.centerYAnchor.constraint(equalTo: centerYAnchor),
-            chevron.leadingAnchor.constraint(greaterThanOrEqualTo: l.trailingAnchor, constant: 6),
-            chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset - 2),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevron.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 6),
             chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         setAccessibilityRole(.disclosureTriangle)
-        setAccessibilityLabel(title)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    override var dragID: UUID { folder.id }
+
+    func update(style: UIStyle, theme: ResolvedTheme, depth: Int) {
+        self.style = style
+        self.depth = depth
+        hoverColor = theme.foreground
+        accent = theme.accent
+        layer?.cornerRadius = style.rowRadius
+        height.constant = style.rowHeight
+        let inset = ((style.rowHeight - style.iconSize) / 2).rounded()
+        indent.constant = inset + 2 + CGFloat(min(depth, 4)) * (style.iconSize + 4)
+        let open = !folder.collapsed
+        chevron.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: max(style.font.pointSize - 4, 8), weight: .bold))
+        chevron.contentTintColor = theme.secondaryForeground
+        icon.image = NSImage(systemSymbolName: open ? "folder" : "folder.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: style.font.pointSize, weight: .medium))
+        icon.contentTintColor = theme.secondaryForeground
+        trail.constant = -inset - 2
+        label.font = style.font
+        label.textColor = theme.foreground
+        if !renaming { label.stringValue = folder.name }
+        setAccessibilityLabel(folder.name)
+        setAccessibilityExpanded(open)
+        updateBackground()
+    }
+
+    private func updateBackground() {
+        let bg: NSColor? = dropHighlight ? accent.withAlphaComponent(0.28)
+            : hovering ? hoverColor.withAlphaComponent(0.08) : nil
+        style.animate { [self] in layer?.backgroundColor = bg?.cgColor }
+    }
+
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
-    override func mouseDown(with event: NSEvent) { action() }
-    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func clicked(count: Int) {
+        guard !renaming else { return }
+        // The first click of a double-click folded the folder; the second unfolds it again and renames.
+        if count == 2 { browser.toggleFolder(folder); beginRename() } else if count == 1 { browser.toggleFolder(folder) }
+    }
+
+    // MARK: Rename
+
+    func beginRename() {
+        guard !renaming, let w = window else { return }
+        renaming = true
+        label.isEditable = true
+        label.isSelectable = true
+        label.focusRingType = .none
+        w.makeFirstResponder(label)
+        label.currentEditor()?.selectAll(nil)
+    }
+
+    private func finishRename(commit: Bool) {
+        guard renaming else { return }
+        renaming = false
+        label.isEditable = false
+        label.isSelectable = false
+        let name = label.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if commit && !name.isEmpty && name != folder.name { browser.renameFolder(folder, to: name) }
+        else { label.stringValue = folder.name }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if sel == #selector(NSResponder.cancelOperation(_:)) {
+            finishRename(commit: false)
+            window?.makeFirstResponder(browser.activeTab?.webView)
+            return true
+        }
+        if sel == #selector(NSResponder.insertNewline(_:)) {
+            finishRename(commit: true)
+            window?.makeFirstResponder(browser.activeTab?.webView)
+            return true
+        }
+        return false
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) { finishRename(commit: true) }
+
+    // MARK: Menu
+
+    private var space: Space? { browser.spaces.first { $0.root.folder(folder.id) != nil } }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let m = NSMenu()
+        m.addItem(withTitle: "Rename Folder", action: #selector(renameFromMenu), keyEquivalent: "").target = self
+        m.addItem(withTitle: "New Folder Inside", action: #selector(newInside), keyEquivalent: "").target = self
+        m.addItem(withTitle: folder.collapsed ? "Expand" : "Collapse", action: #selector(toggle), keyEquivalent: "").target = self
+        m.addItem(.separator())
+        m.addItem(withTitle: "Delete Folder (Keep Tabs)", action: #selector(deleteFolder), keyEquivalent: "").target = self
+        return m
+    }
+
+    @objc private func renameFromMenu() { beginRename() }
+    @objc private func newInside() {
+        guard let space else { return }
+        folder.collapsed = false
+        browser.newFolder(in: space, parent: folder.id)
+    }
+    @objc private func toggle() { browser.toggleFolder(folder) }
+    @objc private func deleteFolder() { if let space { browser.deleteFolder(folder, in: space) } }
 }
 
 /// "New Tab" row above the Today tabs.
