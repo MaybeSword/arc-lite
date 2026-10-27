@@ -158,7 +158,8 @@ enum Log {
             try? fm.moveItem(at: u, to: old)
         }
         if let h = try? FileHandle(forWritingTo: u) {
-            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+            // The throwing calls: the old ones raise an Objective-C exception (a crash) on a full disk.
+            _ = try? h.seekToEnd(); try? h.write(contentsOf: Data(line.utf8)); try? h.close()
         } else {
             try? line.write(to: u, atomically: true, encoding: .utf8)
         }
