@@ -27,9 +27,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var state: SavedState
     /// Copy of a state.json that could not be read at launch (the user is told once the window is up).
     private var unreadableStateBackup: URL?
+    private var savedBlockedNoticeShown = false
     private var lifecycleTimer: Timer?
     private var memoryPressure: DispatchSourceMemoryPressure?
-    private var closedTabs: [(URL, Int)] = []
+    /// Closed Today tabs by Space name, so a reopen never lands in another Space's cookie jar.
+    private var closedTabs: [(URL, String)] = []
     private var sidebarShown = true
     private var saveWork: DispatchWorkItem?
     private var faviconCache: [String: NSImage] = [:]
@@ -106,6 +108,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
     }
 
+    var isWindowVisible: Bool { window.isVisible }
+
     func showWindow() {
         window.makeKeyAndOrderFront(nil)
         Glass.setWindowBlur(window, radius: config.int("window-glass-blur"))
@@ -113,6 +117,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
         if let b = unreadableStateBackup {
             unreadableStateBackup = nil
             showNotice("Could not read the saved session; a copy is at \(b.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
+        } else if state.saveBlocked && !savedBlockedNoticeShown {
+            savedBlockedNoticeShown = true
+            showNotice("Could not read the saved session; tabs will not be saved this time (see log)")
         }
     }
 
@@ -264,8 +271,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if u.isEmpty { commandBar.show(newTab: true) } else { navigate(u, newTab: true) }
         case "close-tab": if let t = activeTab { close(t) }
         case "reopen-closed-tab":
-            if let (url, si) = closedTabs.popLast() {
-                switchSpace(to: min(si, spaces.count - 1)); openTab(url: url)
+            if let (url, name) = closedTabs.popLast() {
+                guard let si = spaces.firstIndex(where: { $0.spec.name == name }) else {
+                    showNotice("Can't reopen: the Space \(name) is gone"); return
+                }
+                switchSpace(to: si); openTab(url: url)
             }
         case "reload": if let t = activeTab { if t.webView == nil { select(t) } else { wv?.reload() } }
         case "hard-reload": wv?.reloadFromOrigin()
@@ -434,7 +444,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if wasActive { sp.activeTabID = sp.today.last?.id }
         } else {
             let keep = config.int("closed-tab-history")
-            if let u = tab.url, keep > 0 { closedTabs.append((u, spaces.firstIndex { $0 === sp } ?? 0)) }
+            if let u = tab.url, keep > 0 { closedTabs.append((u, sp.spec.name)) }
             if closedTabs.count > keep { closedTabs.removeFirst(closedTabs.count - keep) }
             let order = sp.pinned + sp.today.reversed()
             let idx = order.firstIndex { $0 === tab } ?? 0
@@ -941,7 +951,18 @@ private extension String {
 extension WKWebView {
     /// Local files need loadFileURL so WebKit grants read access to the file's folder.
     func open(_ url: URL) {
-        if url.isFileURL { loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) }
+        if url.isFileURL { loadFileURL(url, allowingReadAccessTo: Self.readAccessScope(for: url)) }
         else { load(URLRequest(url: url)) }
+    }
+
+    /// The file's folder, so relative images and styles load. A file sitting directly in "/", the
+    /// home folder or a parent of it only gets itself: granting its folder would let the page's
+    /// process read the whole disk or home folder.
+    static func readAccessScope(for url: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        let file = url.standardizedFileURL
+        let dir = file.deletingLastPathComponent().standardizedFileURL
+        let comps = dir.pathComponents, homeComps = home.standardizedFileURL.pathComponents
+        let tooBroad = comps.count <= 2 || (comps.count <= homeComps.count && Array(homeComps.prefix(comps.count)) == comps)
+        return tooBroad ? file : dir
     }
 }

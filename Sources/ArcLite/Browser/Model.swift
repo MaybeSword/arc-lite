@@ -90,6 +90,11 @@ struct SavedState: Codable {
     var activeSpace: String?
     /// Spaces created by Arc import (config spaces always come first).
     var extraSpaces: [SpaceSpec] = []
+    /// Set when state.json exists but could neither be read nor copied aside: saving would replace
+    /// the user's only copy with an empty session, so this run never writes it. Not saved.
+    var saveBlocked = false
+
+    private enum CodingKeys: String, CodingKey { case spaces, activeSpace, extraSpaces }
 
     static var url: URL {
         // With --config, state lives beside that config, so test runs never touch the real session.
@@ -118,8 +123,9 @@ struct SavedState: Codable {
                 backup = file.appendingPathExtension("unreadable-\(f.string(from: now))-\(n)"); n += 1
             }
             do { try FileManager.default.copyItem(at: file, to: backup) } catch {
-                Log.write("state: cannot read \(file.path) and cannot back it up: \(error)")
-                return (SavedState(), nil)
+                Log.write("state: cannot read \(file.path) and cannot back it up: \(error); this session will not save over it")
+                var s = SavedState(); s.saveBlocked = true
+                return (s, nil)
             }
             Log.write("state: cannot read \(file.path) (\(error)); saved a copy at \(backup.path)")
             return (SavedState(), backup)
@@ -129,6 +135,7 @@ struct SavedState: Codable {
     func save() { save(to: Self.url) }
 
     func save(to file: URL) {
+        guard !saveBlocked else { return }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = .prettyPrinted
         do { try enc.encode(self).write(to: file, options: .atomic) } catch { Log.write("state: cannot save \(file.path): \(error)") }
     }

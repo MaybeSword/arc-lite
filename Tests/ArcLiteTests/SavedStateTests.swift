@@ -57,6 +57,32 @@ final class SavedStateTests: XCTestCase {
         XCTAssertNotEqual(second, b)
     }
 
+    /// A state.json that can be neither read nor copied is never saved over.
+    func testUnreadableAndUncopyableFileIsNeverOverwritten() throws {
+        let file = dir.appendingPathComponent("state.json")
+        let original = Data("{\"spaces\": {}}".utf8)
+        try original.write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
+        let (s, backup) = SavedState.load(from: file)
+        XCTAssertNil(backup)
+        XCTAssertTrue(s.saveBlocked)
+        var changed = s
+        changed.activeSpace = "Work"
+        changed.save(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        XCTAssertEqual(try Data(contentsOf: file), original, "the unreadable session is left as it was")
+    }
+
+    func testSaveBlockedIsNotWritten() throws {
+        let file = dir.appendingPathComponent("state.json")
+        var s = SavedState(); s.activeSpace = "A"
+        s.save(to: file)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(text.contains("saveBlocked"))
+        XCTAssertEqual(SavedState.load(from: file).state.activeSpace, "A")
+    }
+
     func testConfigRunGetsItsOwnSharedStore() {
         ConfigManager.overridePath = nil
         XCTAssertNil(SpaceSpec.sharedStoreID, "the real profile uses the default store")

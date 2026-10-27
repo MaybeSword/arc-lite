@@ -48,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let browser else { pendingURLs += urls; return }
         for u in urls { browser.openTab(url: u) }
+        // A link clicked in another app after the window was closed must not open into a hidden window.
+        if !browser.isWindowVisible { browser.showWindow() }
     }
 
     private func buildMenu() {

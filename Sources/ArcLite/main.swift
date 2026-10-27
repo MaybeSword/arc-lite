@@ -2,6 +2,11 @@ import AppKit
 
 // CLI helpers run before any UI and exit.
 var args = Array(CommandLine.arguments.dropFirst())
+// "--config" with no path must not fall through to the real config and session.
+if args.last == "--config" {
+    FileHandle.standardError.write(Data("--config needs a path\n".utf8))
+    exit(2)
+}
 if let i = args.firstIndex(of: "--config"), i + 1 < args.count {
     ConfigManager.overridePath = ConfigValue.expandPath(args[i + 1])
     args.removeSubrange(i...(i + 1))
