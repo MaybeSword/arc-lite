@@ -162,6 +162,8 @@ final class NoticeView: NSView {
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: surface.content.leadingAnchor, constant: 14),
             icon.centerYAnchor.constraint(equalTo: surface.content.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16),
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
             label.trailingAnchor.constraint(equalTo: surface.content.trailingAnchor, constant: -16),
             label.centerYAnchor.constraint(equalTo: surface.content.centerYAnchor),
@@ -186,8 +188,10 @@ final class NoticeView: NSView {
         surface.configure(style: style, radius: preferredHeight / 2, material: .hudWindow)
         label.stringValue = text
         label.toolTip = text
+        // Config problems ("file:12: message") and failures get a warning icon.
         let lower = text.lowercased()
-        let warn = lower.contains("error") || lower.contains("fail") || lower.contains(":") && lower.contains("line")
+        let warn = lower.contains("error") || lower.contains("fail") || lower.contains("unknown")
+            || text.range(of: #":\d+: "#, options: .regularExpression) != nil
         icon.image = NSImage(systemSymbolName: warn ? "exclamationmark.triangle.fill" : "info.circle.fill", accessibilityDescription: nil)
         icon.contentTintColor = warn ? .systemOrange : .secondaryLabelColor
         let wasHidden = isHidden
@@ -205,7 +209,7 @@ final class NoticeView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + max(duration, 1), execute: w)
     }
 
-    var preferredWidth: CGFloat { min(label.intrinsicContentSize.width + 52, 640) }
+    var preferredWidth: CGFloat { (label.attributedStringValue.size().width + 14 + 16 + 8 + 16 + 6).rounded(.up) }
 
     func hide() {
         style.animate({ [self] in animator().alphaValue = 0 }) { [weak self] in self?.isHidden = true }

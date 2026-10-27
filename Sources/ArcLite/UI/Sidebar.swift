@@ -129,6 +129,8 @@ final class SidebarView: NSView {
 
         glass.apply(config: c, theme: theme, spaceColor: spaceColor)
         addressBar.apply(style: style, theme: theme)
+        let right = c.string("sidebar-position") == "right"
+        sidebarButton.image = NSImage(systemSymbolName: right ? "sidebar.right" : "sidebar.left", accessibilityDescription: "Toggle Sidebar")
         leftGroup.apply(style: style, theme: theme)
         navGroup.apply(style: style, theme: theme)
 
@@ -334,10 +336,10 @@ final class TabRow: NSView {
         label.font = active ? style.font.withWeight(.medium) : style.font
         // Unloaded tabs are dimmed, like Safari's suspended tabs.
         label.textColor = tab.webView == nil && !active ? theme.secondaryForeground : theme.foreground
+        close.apply(style: style, color: theme.secondaryForeground)
         close.image = NSImage(systemSymbolName: tab.pinned ? "minus" : "xmark", accessibilityDescription: "Close")?
             .withSymbolConfiguration(.init(pointSize: max(style.font.pointSize - 3, 8), weight: .bold))
         close.toolTip = tab.pinned ? "Unload (back to pinned URL)" : "Close Tab"
-        close.apply(style: style, color: theme.secondaryForeground)
         close.layer?.cornerRadius = closeSize / 2
         toolTip = tab.url?.absoluteString
         updateBackground(animated: false)

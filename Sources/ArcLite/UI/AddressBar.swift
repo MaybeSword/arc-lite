@@ -70,6 +70,13 @@ final class AddressBar: NSView, NSTextFieldDelegate {
         guard let theme else { return }
         let fg = theme.foreground
         let editing = isEditing
+        // Focus ring in the theme accent while editing, like Safari's address field.
+        wantsLayer = true
+        layer?.cornerRadius = style.addressRadius
+        layer?.cornerCurve = .continuous
+        layer?.borderColor = theme.accent.withAlphaComponent(0.55).cgColor
+        let ring: CGFloat = editing && style.addressStyle != .plain ? 2.5 : 0
+        style.animate { [weak self] in self?.layer?.borderWidth = ring }
         switch style.addressStyle {
         case .plain:
             surface.configure(style: style, radius: 0, material: .sidebar, fill: .clear)

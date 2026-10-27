@@ -83,18 +83,30 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `window-glass-style` | liquid \| classic | `liquid` | liquid = macOS 26 Liquid Glass for the window and its controls; classic = NSVisualEffectView frosted glass. liquid falls back to classic before macOS 26. |
 | `window-glass-material` | sidebar \| hudWindow \| underWindowBackground \| windowBackground \| contentBackground \| headerView \| menu \| popover \| titlebar \| sheet \| fullScreenUI \| toolTip \| selection | `sidebar` | NSVisualEffectView material behind the sidebar and window. |
 | `window-glass-opacity` | number 0...1 | `1.0` | Opacity of the glass. Lower values show more of the desktop. |
 | `window-glass-blur` | integer 0...100 | `0` | Extra background blur radius for the see-through part (used when window-glass-opacity < 1). 0 = off. |
 | `window-glass-blending` | behindWindow \| withinWindow | `behindWindow` | Blur what is behind the window (desktop) or only the window's own content. |
-| `page-corner-radius` | number 0...40 | `10` | Corner radius of the web page area. |
+| `page-corner-radius` | number 0...40 | `16` | Corner radius of the web page area. 16 sits concentric inside a macOS 26 window with the default page-inset. |
 | `page-inset` | number 0...40 | `8` | Gap between the web page and the window edge, showing the glass around it. |
 | `webview-transparent` | bool | `false` | Let pages without a background show the glass through them. |
+
+### Window
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `window-titlebar` | unified \| compact | `unified` | unified = tall title bar like Safari and Finder, the window buttons line up with the sidebar buttons; compact = short title bar. |
+| `animation-duration` | number 0...1 | `0.2` | Length of interface animations in seconds (hover, sidebar, command bar, notices). 0 turns them off. |
+| `command-bar-width` | integer 360...1200 | `680` | Width of the command bar, which opens Spotlight style near the top of the window. |
 
 ### Sidebar
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `sidebar-tab-style` | card \| list | `card` | card = the selected tab is a raised card, like Safari and Arc; list = a flat rounded highlight, like the Finder sidebar. |
+| `address-bar-style` | capsule \| rounded \| plain | `capsule` | Shape of the address field: capsule (macOS 26), rounded rectangle, or plain text without a background. |
+| `address-bar-full-url` | bool | `false` | Show the full address instead of only the site name, like Safari's Show full website address. |
 | `sidebar-width` | integer 160...600 | `260` | Sidebar width in points. |
 | `sidebar-position` | left \| right | `left` | Which side the sidebar is on. |
 | `sidebar-auto-hide` | bool | `false` | Hide the sidebar; it slides in when the pointer touches that window edge. |
