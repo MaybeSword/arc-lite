@@ -83,7 +83,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
         installMouseMonitor()
 
         let startup = config.string("startup-url")
-        if !startup.isEmpty { navigate(startup, newTab: true) }
+        // Reuse a restored tab already showing the startup page instead of adding one per launch.
+        if !startup.isEmpty, let u = resolveInput(startup).0,
+           let existing = activeSpace.allTabs.first(where: { $0.url?.absoluteString.trimmingSuffix("/") == u.absoluteString.trimmingSuffix("/") }) {
+            select(existing)
+        } else if !startup.isEmpty { navigate(startup, newTab: true) }
         else if let t = activeTab { select(t) }
 
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
@@ -407,9 +411,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
         guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         if tab.pinned {
             // Closing a pinned tab unloads it and sends it back to its pinned URL (Arc behavior).
+            let wasActive = sp.activeTabID == tab.id
             discard(tab)
             tab.url = tab.pinnedURL ?? tab.url
-            if sp.activeTabID == tab.id { sp.activeTabID = sp.today.last?.id }
+            if wasActive { sp.activeTabID = sp.today.last?.id }
         } else {
             if let u = tab.url {
                 closedTabs.append((u, spaces.firstIndex { $0 === sp } ?? 0))
@@ -876,4 +881,8 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         p.canChooseDirectories = parameters.allowsDirectories
         p.beginSheetModal(for: window) { completionHandler($0 == .OK ? p.urls : nil) }
     }
+}
+
+private extension String {
+    func trimmingSuffix(_ x: String) -> String { hasSuffix(x) ? String(dropLast(x.count)) : self }
 }
