@@ -27,6 +27,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var state: SavedState
     /// Copy of a state.json that could not be read at launch (the user is told once the window is up).
     private var unreadableStateBackup: URL?
+    private var savedBlockedNoticeShown = false
     private var lifecycleTimer: Timer?
     private var memoryPressure: DispatchSourceMemoryPressure?
     private var closedTabs: [(URL, Int)] = []
@@ -113,6 +114,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
         if let b = unreadableStateBackup {
             unreadableStateBackup = nil
             showNotice("Could not read the saved session; a copy is at \(b.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
+        } else if state.saveBlocked && !savedBlockedNoticeShown {
+            savedBlockedNoticeShown = true
+            showNotice("Could not read the saved session; tabs will not be saved this time (see log)")
         }
     }
 
