@@ -1,0 +1,173 @@
+{
+ "version": 1,
+ "sidebar": {
+  "containers": [
+   {
+    "global": {}
+   },
+   {
+    "spaces": [
+     "S1",
+     {
+      "id": "S1",
+      "title": "Empty",
+      "profile": {
+       "default": true
+      },
+      "customInfo": {},
+      "containerIDs": [
+       "unpinned",
+       "U1",
+       "pinned",
+       "P1"
+      ],
+      "newContainerIDs": [
+       {
+        "pinned": {}
+       },
+       "P1",
+       {
+        "unpinned": {
+         "_0": {
+          "shared": {}
+         }
+        }
+       },
+       "U1"
+      ]
+     },
+     "S2",
+     {
+      "id": "S2",
+      "title": "One",
+      "profile": {
+       "default": true
+      },
+      "customInfo": {},
+      "containerIDs": [
+       "unpinned",
+       "U2",
+       "pinned",
+       "P2"
+      ],
+      "newContainerIDs": [
+       {
+        "pinned": {}
+       },
+       "P2",
+       {
+        "unpinned": {
+         "_0": {
+          "shared": {}
+         }
+        }
+       },
+       "U2"
+      ]
+     }
+    ],
+    "items": [
+     "P1",
+     {
+      "id": "P1",
+      "parentID": null,
+      "title": null,
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "itemContainer": {
+        "containerType": {
+         "spaceItems": {
+          "_0": "S1"
+         }
+        }
+       }
+      }
+     },
+     "U1",
+     {
+      "id": "U1",
+      "parentID": null,
+      "title": null,
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "itemContainer": {
+        "containerType": {
+         "spaceItems": {
+          "_0": "S1"
+         }
+        }
+       }
+      }
+     },
+     "P2",
+     {
+      "id": "P2",
+      "parentID": null,
+      "title": null,
+      "childrenIds": [
+       "T1"
+      ],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "itemContainer": {
+        "containerType": {
+         "spaceItems": {
+          "_0": "S2"
+         }
+        }
+       }
+      }
+     },
+     "T1",
+     {
+      "id": "T1",
+      "parentID": "P2",
+      "title": "Only",
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "tab": {
+        "savedURL": "https://example.com/only",
+        "savedTitle": "Saved Title",
+        "timeLastActiveAt": 0.0,
+        "savedMuteStatus": "allowAudio"
+       }
+      }
+     },
+     "U2",
+     {
+      "id": "U2",
+      "parentID": null,
+      "title": null,
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "itemContainer": {
+        "containerType": {
+         "spaceItems": {
+          "_0": "S2"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "topAppsContainerIDs": []
+   }
+  ]
+ },
+ "sidebarSyncState": {},
+ "firebaseSyncState": {}
+}

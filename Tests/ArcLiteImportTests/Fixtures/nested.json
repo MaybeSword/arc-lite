@@ -1,0 +1,222 @@
+{
+ "version": 1,
+ "sidebar": {
+  "containers": [
+   {
+    "global": {}
+   },
+   {
+    "spaces": [
+     "S1",
+     {
+      "id": "S1",
+      "title": "Nested",
+      "profile": {
+       "default": true
+      },
+      "customInfo": {},
+      "containerIDs": [
+       "unpinned",
+       "U1",
+       "pinned",
+       "P1"
+      ],
+      "newContainerIDs": [
+       {
+        "pinned": {}
+       },
+       "P1",
+       {
+        "unpinned": {
+         "_0": {
+          "shared": {}
+         }
+        }
+       },
+       "U1"
+      ]
+     }
+    ],
+    "items": [
+     "P1",
+     {
+      "id": "P1",
+      "parentID": null,
+      "title": null,
+      "childrenIds": [
+       "F1",
+       "T1",
+       "F4"
+      ],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "itemContainer": {
+        "containerType": {
+         "spaceItems": {
+          "_0": "S1"
+         }
+        }
+       }
+      }
+     },
+     "F1",
+     {
+      "id": "F1",
+      "parentID": "P1",
+      "title": "Level 1",
+      "childrenIds": [
+       "T2",
+       "F2"
+      ],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "list": {}
+      }
+     },
+     "T2",
+     {
+      "id": "T2",
+      "parentID": "F1",
+      "title": "L1",
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "tab": {
+        "savedURL": "https://example.com/l1",
+        "savedTitle": "Saved Title",
+        "timeLastActiveAt": 0.0,
+        "savedMuteStatus": "allowAudio"
+       }
+      }
+     },
+     "F2",
+     {
+      "id": "F2",
+      "parentID": "F1",
+      "title": "Level 2",
+      "childrenIds": [
+       "F3"
+      ],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "list": {}
+      }
+     },
+     "F3",
+     {
+      "id": "F3",
+      "parentID": "F2",
+      "title": "Level 3",
+      "childrenIds": [
+       "T3",
+       "T4"
+      ],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "list": {}
+      }
+     },
+     "T3",
+     {
+      "id": "T3",
+      "parentID": "F3",
+      "title": "L3a",
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "tab": {
+        "savedURL": "https://example.com/l3a",
+        "savedTitle": "Saved Title",
+        "timeLastActiveAt": 0.0,
+        "savedMuteStatus": "allowAudio"
+       }
+      }
+     },
+     "T4",
+     {
+      "id": "T4",
+      "parentID": "F3",
+      "title": "L3b",
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "tab": {
+        "savedURL": "https://example.com/l3b",
+        "savedTitle": "Saved Title",
+        "timeLastActiveAt": 0.0,
+        "savedMuteStatus": "allowAudio"
+       }
+      }
+     },
+     "T1",
+     {
+      "id": "T1",
+      "parentID": "P1",
+      "title": "Top",
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "tab": {
+        "savedURL": "https://example.com/top",
+        "savedTitle": "Saved Title",
+        "timeLastActiveAt": 0.0,
+        "savedMuteStatus": "allowAudio"
+       }
+      }
+     },
+     "F4",
+     {
+      "id": "F4",
+      "parentID": "P1",
+      "title": "Empty Folder",
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "list": {}
+      }
+     },
+     "U1",
+     {
+      "id": "U1",
+      "parentID": null,
+      "title": null,
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "itemContainer": {
+        "containerType": {
+         "spaceItems": {
+          "_0": "S1"
+         }
+        }
+       }
+      }
+     }
+    ],
+    "topAppsContainerIDs": []
+   }
+  ]
+ },
+ "sidebarSyncState": {},
+ "firebaseSyncState": {}
+}

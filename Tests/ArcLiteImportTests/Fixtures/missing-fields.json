@@ -1,0 +1,128 @@
+{
+ "sidebar": {
+  "containers": [
+   {
+    "global": {}
+   },
+   {
+    "spaces": [
+     {
+      "id": "S1",
+      "containerIDs": [
+       "pinned",
+       "P1"
+      ]
+     },
+     {
+      "id": "S2",
+      "title": "No Containers"
+     },
+     "dangling-space-id"
+    ],
+    "items": [
+     {
+      "id": "P1",
+      "parentID": null,
+      "title": null,
+      "childrenIds": [
+       "T1",
+       "T2",
+       "GONE",
+       "F1",
+       "X1",
+       "T3",
+       "T4"
+      ],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "itemContainer": {
+        "containerType": {
+         "spaceItems": {
+          "_0": "S1"
+         }
+        }
+       }
+      }
+     },
+     {
+      "id": "T1",
+      "parentID": "P1",
+      "title": null,
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "tab": {
+        "savedURL": "https://example.com/no-title",
+        "savedTitle": "From Saved Title",
+        "timeLastActiveAt": 0.0,
+        "savedMuteStatus": "allowAudio"
+       }
+      }
+     },
+     {
+      "id": "T2",
+      "data": {
+       "tab": {
+        "savedTitle": "No URL"
+       }
+      }
+     },
+     {
+      "id": "F1",
+      "title": null,
+      "childrenIds": [
+       "T5"
+      ],
+      "data": {
+       "list": {}
+      }
+     },
+     {
+      "id": "T5",
+      "parentID": "F1",
+      "title": "In Folder",
+      "childrenIds": [],
+      "isUnread": false,
+      "createdAt": 0.0,
+      "originatingDevice": "DEV",
+      "data": {
+       "tab": {
+        "savedURL": "https://example.com/in-folder",
+        "savedTitle": "Saved Title",
+        "timeLastActiveAt": 0.0,
+        "savedMuteStatus": "allowAudio"
+       }
+      }
+     },
+     {
+      "id": "X1",
+      "title": "Mystery",
+      "childrenIds": []
+     },
+     {
+      "id": "T3",
+      "childrenIds": [],
+      "data": {
+       "tab": {
+        "savedURL": "https://example.com/bare"
+       }
+      }
+     },
+     {
+      "id": "T4",
+      "data": {
+       "tab": {
+        "savedURL": "not a url"
+       }
+      }
+     },
+     "orphan-id-without-object"
+    ]
+   }
+  ]
+ }
+}
