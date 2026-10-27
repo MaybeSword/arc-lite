@@ -24,8 +24,6 @@ final class BrowserController: NSObject, NSWindowDelegate {
     let wallpaper = WallpaperWatcher()
     private var state = SavedState.load()
     private var lifecycleTimer: Timer?
-    private var cssTimer: Timer?
-    private var cssStamp = ""
     private var closedTabs: [(URL, Int)] = []
     private var sidebarShown = true
     private var saveWork: DispatchWorkItem?
