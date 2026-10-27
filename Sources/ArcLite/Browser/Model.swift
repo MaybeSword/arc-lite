@@ -19,7 +19,9 @@ struct SpaceSpec: Codable, Equatable {
 
     /// A stable UUID per Space name: the identity of its separate website data store.
     var dataStoreID: UUID {
-        let d = Array(SHA256.hash(data: Data("arclite.space.\(name)".utf8)))
+        // A --config run gets its own stores, so test runs never share cookies with the real Spaces.
+        let salt = ConfigManager.overridePath.map { "|\($0.standardizedFileURL.path)" } ?? ""
+        let d = Array(SHA256.hash(data: Data("arclite.space.\(name)\(salt)".utf8)))
         var b = Array(d.prefix(16))
         b[6] = (b[6] & 0x0f) | 0x50; b[8] = (b[8] & 0x3f) | 0x80
         return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))

@@ -135,8 +135,11 @@ final class ConfigManager {
 
 enum Log {
     static var url: URL {
-        ConfigValue.expandPath(ConfigManager.shared.config.string("log-file").isEmpty
-            ? "~/Library/Logs/ArcLite/arclite.log" : ConfigManager.shared.config.string("log-file"))
+        let set = ConfigManager.shared.config.string("log-file")
+        let isDefault = set.isEmpty || set == Schema.byKey["log-file"]?.defaults.first
+        // A --config run logs next to its config unless it names a log file itself.
+        if isDefault, ConfigManager.overridePath != nil { return ConfigManager.configDirectory.appendingPathComponent("arclite.log") }
+        return ConfigValue.expandPath(set.isEmpty ? "~/Library/Logs/ArcLite/arclite.log" : set)
     }
 
     /// Above this size the log is moved to `<name>.1` (one old file kept), so it never grows without bound.
