@@ -446,7 +446,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = dataStore(for: space)
         cfg.preferences.isElementFullscreenEnabled = true
-        cfg.userContentController.addUserScript(cssUserScript())
+        userCSS.install(into: cfg.userContentController)
         let w = WKWebView(frame: content.bounds, configuration: cfg)
         attach(w, to: tab)
         if let u = tab.url { w.load(URLRequest(url: u)) }
@@ -557,62 +557,20 @@ final class BrowserController: NSObject, NSWindowDelegate {
     }
 
     // MARK: User CSS
+    // The logic lives in UserCSS.swift; this section only connects it to the tabs.
 
-    private func cssPayload() -> (all: String, sites: [(String, String)]) {
-        func read(_ p: String) -> String {
-            (try? String(contentsOf: ConfigValue.expandPath(p, relativeTo: ConfigManager.configDirectory), encoding: .utf8)) ?? ""
-        }
-        let all = config.string("user-css").isEmpty ? "" : read(config.string("user-css"))
-        let sites = config.all("site-css").compactMap { v -> (String, String)? in
-            let p = v.split(separator: ",", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            return p.count == 2 ? (p[0].lowercased(), read(p[1])) : nil
-        }
-        return (all, sites)
-    }
-
-    private func cssJS() -> String {
-        let (all, sites) = cssPayload()
-        func js(_ s: String) -> String {
-            let d = try? JSONSerialization.data(withJSONObject: [s], options: [])
-            return d.flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
-        }
-        let siteArr = sites.map { "[\(js($0.0)),\(js($0.1))]" }.joined(separator: ",")
-        return """
-        (function(){var css=\(js(all)),sites=[\(siteArr)],h=location.hostname.toLowerCase();
-        sites.forEach(function(s){if(h===s[0]||h.endsWith('.'+s[0]))css+='\\n'+s[1];});
-        function put(){var e=document.getElementById('arclite-user-css');
-        if(!css){if(e)e.remove();return;}
-        if(!e){e=document.createElement('style');e.id='arclite-user-css';(document.head||document.documentElement).appendChild(e);}
-        e.textContent=css;}
-        if(document.documentElement)put();else document.addEventListener('DOMContentLoaded',put);})();
-        """
-    }
-
-    private func cssUserScript() -> WKUserScript {
-        WKUserScript(source: cssJS(), injectionTime: .atDocumentStart, forMainFrameOnly: false)
-    }
-
-    /// Re-injects CSS into every live page when the config or a CSS file changes.
-    private func startCSSWatch() {
-        cssTimer?.invalidate()
-        cssStamp = ""
-        let check = { [weak self] in
+    private lazy var userCSS: UserCSSInjector = {
+        let u = UserCSSInjector()
+        u.onChange = { [weak self] in
             guard let self else { return }
-            let stamp = self.cssJS()
-            guard stamp != self.cssStamp else { return }
-            self.cssStamp = stamp
-            let script = self.cssUserScript()
-            for s in self.spaces { for t in s.allTabs {
-                guard let w = t.webView else { continue }
-                w.configuration.userContentController.removeAllUserScripts()
-                w.configuration.userContentController.addUserScript(script)
-                w.evaluateJavaScript(stamp)
-            } }
+            for s in self.spaces { for t in s.allTabs { if let w = t.webView { self.userCSS.update(w) } } }
         }
-        check()
-        if !config.string("user-css").isEmpty || !config.all("site-css").isEmpty {
-            cssTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in check() }
-        }
+        return u
+    }()
+
+    /// Re-reads user-css / site-css and (re)starts watching the files.
+    private func startCSSWatch() {
+        userCSS.configure(config, base: ConfigManager.configDirectory)
     }
 
     // MARK: Favicons
