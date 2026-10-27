@@ -50,6 +50,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         window.backgroundColor = .clear
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 600, height: 400)
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.tabbingMode = .disallowed
         window.delegate = self
         window.setFrameAutosaveName("ArcLiteMain")
         if !window.setFrameUsingName("ArcLiteMain") { window.center() }
@@ -123,6 +125,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let systemDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         theme = ThemeResolver.resolve(config: config, palette: wallpaper.palette, spaces: spaces.map(\.spec), systemDark: systemDark)
         window.appearance = NSAppearance(named: theme.dark ? .darkAqua : .aqua)
+        applyWindowChrome(style: UIStyle(config: config))
         glass.apply(config: config, theme: theme, spaceColor: theme.spaceColor(activeSpaceIndex))
         content.layer?.cornerRadius = config.cgFloat("page-corner-radius")
         sidebar.rebuild()
@@ -153,7 +156,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let sw = CGFloat(c.int("sidebar-width"))
         let right = c.string("sidebar-position") == "right"
         let autoHide = c.bool("sidebar-auto-hide")
-        let trafficLightRoom: CGFloat = (right || autoHide) ? 30 : 0
+        let chrome = windowChromeMetrics()
+        // Without a docked left sidebar the page starts below the window buttons.
+        let trafficLightRoom: CGFloat = (right || autoHide) && !chrome.fullScreen ? max(0, chrome.titlebarHeight - inset) : 0
         let docked = !autoHide
 
         var contentFrame = b
@@ -173,12 +178,15 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let sx: CGFloat
         if docked || sidebarShown { sx = right ? b.width - sw : 0 } else { sx = right ? b.width : -sw }
         sidebar.frame = NSRect(x: sx, y: 0, width: sw, height: b.height)
+        sidebar.titlebarHeight = chrome.titlebarHeight
+        sidebar.trafficLightsMaxX = right || chrome.fullScreen ? 0 : max(0, chrome.trafficLightsMaxX - sx)
         sidebar.glass.isHidden = docked
         sidebar.layer?.shadowOpacity = docked ? 0 : 0.3
 
         commandBar.frame = b
-        let nw = min(notice.preferredWidth, b.width - 40)
-        notice.frame = NSRect(x: (b.width - nw) / 2, y: 18, width: nw, height: 30)
+        let nw = min(notice.preferredWidth, contentFrame.width - 2 * inset)
+        let nh = notice.preferredHeight
+        notice.frame = NSRect(x: (contentFrame.midX - nw / 2).rounded(), y: contentFrame.minY + nh / 2, width: nw, height: nh)
     }
 
     private func installMouseMonitor() {
@@ -197,11 +205,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private func setSidebar(shown: Bool) {
         sidebarShown = shown
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
-            ctx.allowsImplicitAnimation = true
-            layoutViews()
-        }
+        UIStyle(config: config).animate { [self] in layoutViews() }
     }
 
     // MARK: Notices
@@ -703,6 +707,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     // MARK: NSWindowDelegate
 
     func windowDidChangeScreen(_ notification: Notification) { wallpaper.check() }
+    func windowDidEnterFullScreen(_ notification: Notification) { root.needsLayout = true }
+    func windowDidExitFullScreen(_ notification: Notification) { root.needsLayout = true }
     func windowDidBecomeKey(_ notification: Notification) { Glass.setWindowBlur(window, radius: config.int("window-glass-blur")) }
 }
 

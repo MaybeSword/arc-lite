@@ -33,9 +33,11 @@ enum Glass {
     }
 }
 
-/// Frosted background: an NSVisualEffectView with a color tint on top.
+/// Frosted window background: Liquid Glass on macOS 26 (window-glass-style = liquid), otherwise
+/// an NSVisualEffectView. A color tint (wallpaper or window-tint-color) and the Space color sit on top.
 final class GlassView: NSView {
     let effect = NSVisualEffectView()
+    private var liquidView: NSView?
     let tint = NSView()
     let spaceTint = NSView()
 
@@ -54,37 +56,120 @@ final class GlassView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func apply(config: Config, theme: ResolvedTheme, spaceColor: NSColor?) {
-        effect.material = Glass.material(config.string("window-glass-material"))
-        effect.blendingMode = config.string("window-glass-blending") == "withinWindow" ? .withinWindow : .behindWindow
-        effect.alphaValue = config.cgFloat("window-glass-opacity")
+        let style = UIStyle(config: config)
+        effect.material = style.material
+        effect.blendingMode = style.blending
+        effect.alphaValue = style.glassOpacity
+        // Liquid Glass reads as a window background only when it samples the desktop; the classic
+        // material is kept underneath so the window never goes fully clear.
+        if #available(macOS 26, *), style.liquid, style.blending == .behindWindow {
+            let g = (liquidView as? NSGlassEffectView) ?? {
+                let g = NSGlassEffectView(frame: bounds)
+                g.autoresizingMask = [.width, .height]
+                addSubview(g, positioned: .above, relativeTo: effect)
+                liquidView = g
+                return g
+            }()
+            g.style = .regular
+            g.cornerRadius = 0
+            g.tintColor = nil
+            g.alphaValue = style.glassOpacity
+            g.isHidden = false
+        } else {
+            liquidView?.isHidden = true
+        }
         tint.layer?.backgroundColor = theme.tint?.withAlphaComponent(theme.tintOpacity).cgColor
         spaceTint.layer?.backgroundColor = spaceColor?.withAlphaComponent(config.cgFloat("space-tint-opacity")).cgColor
     }
 }
 
-/// The small non-blocking notice at the bottom of the window.
-final class NoticeView: NSVisualEffectView {
+/// A floating glass shape for controls (button groups, address field, command bar, notices).
+/// Liquid Glass on macOS 26 when enabled, an NSVisualEffectView otherwise, or a flat fill.
+/// Put children in `content`.
+final class GlassSurface: NSView {
+    private enum Kind { case liquid, effect, flat }
+    let content = NSView()
+    private var backing: NSView?
+    private var kind: Kind?
+
+    init() {
+        super.init(frame: .zero)
+        content.autoresizingMask = [.width, .height]
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// `fill` replaces the glass with a flat color (classic controls, address-bar-style = plain).
+    func configure(style: UIStyle, radius: CGFloat, material: NSVisualEffectView.Material, tint: NSColor? = nil, fill: NSColor? = nil, interactive: Bool = false) {
+        let want: Kind = fill != nil ? .flat : style.liquid ? .liquid : .effect
+        if want != kind || backing == nil {
+            backing?.removeFromSuperview()
+            content.removeFromSuperview()
+            kind = want
+            let v: NSView
+            if #available(macOS 26, *), want == .liquid {
+                let g = NSGlassEffectView(frame: bounds)
+                g.contentView = content
+                v = g
+            } else {
+                v = want == .effect ? NSVisualEffectView(frame: bounds) : NSView(frame: bounds)
+                v.wantsLayer = true
+                content.frame = v.bounds
+                v.addSubview(content)
+            }
+            v.autoresizingMask = [.width, .height]
+            addSubview(v)
+            backing = v
+        }
+        if #available(macOS 26, *), let g = backing as? NSGlassEffectView {
+            g.cornerRadius = radius
+            g.tintColor = tint
+            g.style = .regular
+            if #available(macOS 27, *) { g.effectIsInteractive = interactive }
+            return
+        }
+        guard let v = backing else { return }
+        v.layer?.cornerRadius = radius
+        v.layer?.cornerCurve = .continuous
+        v.layer?.masksToBounds = true
+        v.layer?.backgroundColor = (fill ?? tint)?.cgColor
+        if let e = v as? NSVisualEffectView {
+            e.material = material
+            e.state = .active
+            e.blendingMode = .withinWindow
+        }
+    }
+}
+
+/// Small non-blocking notice: a glass capsule near the bottom of the window, like a system HUD.
+final class NoticeView: NSView {
+    private let surface = GlassSurface()
+    private let icon = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private var hideWork: DispatchWorkItem?
+    private var style = UIStyle.current
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        material = .hudWindow
-        blendingMode = .withinWindow
-        state = .active
         wantsLayer = true
-        layer?.cornerRadius = 10
-        layer?.masksToBounds = true
-        label.font = .systemFont(ofSize: 12)
+        surface.autoresizingMask = [.width, .height]
+        addSubview(surface)
         label.lineBreakMode = .byTruncatingMiddle
         label.textColor = .labelColor
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
+        icon.image = NSImage(systemSymbolName: "info.circle.fill", accessibilityDescription: nil)
+        icon.contentTintColor = .secondaryLabelColor
+        for v in [icon, label] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; surface.content.addSubview(v) }
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.leadingAnchor.constraint(equalTo: surface.content.leadingAnchor, constant: 14),
+            icon.centerYAnchor.constraint(equalTo: surface.content.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: surface.content.trailingAnchor, constant: -16),
+            label.centerYAnchor.constraint(equalTo: surface.content.centerYAnchor),
         ])
+        shadow = NSShadow()
+        layer?.shadowOpacity = 0.18
+        layer?.shadowRadius = 12
+        layer?.shadowOffset = CGSize(width: 0, height: -3)
         alphaValue = 0
         isHidden = true
     }
@@ -93,20 +178,36 @@ final class NoticeView: NSVisualEffectView {
 
     override func mouseDown(with event: NSEvent) { hide() }
 
+    var preferredHeight: CGFloat { (style.font.pointSize * 2.8).rounded() }
+
     func show(_ text: String, duration: TimeInterval) {
+        style = UIStyle.current
+        label.font = .systemFont(ofSize: style.font.pointSize, weight: .medium)
+        surface.configure(style: style, radius: preferredHeight / 2, material: .hudWindow)
         label.stringValue = text
         label.toolTip = text
+        let lower = text.lowercased()
+        let warn = lower.contains("error") || lower.contains("fail") || lower.contains(":") && lower.contains("line")
+        icon.image = NSImage(systemSymbolName: warn ? "exclamationmark.triangle.fill" : "info.circle.fill", accessibilityDescription: nil)
+        icon.contentTintColor = warn ? .systemOrange : .secondaryLabelColor
+        let wasHidden = isHidden
         isHidden = false
-        NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 }
+        if wasHidden {
+            layer?.transform = CATransform3DMakeTranslation(0, -8, 0)
+        }
+        style.animate { [self] in
+            animator().alphaValue = 1
+            layer?.transform = CATransform3DIdentity
+        }
         hideWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.hide() }
         hideWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + max(duration, 1), execute: w)
     }
 
-    var preferredWidth: CGFloat { min(label.intrinsicContentSize.width + 26, 640) }
+    var preferredWidth: CGFloat { min(label.intrinsicContentSize.width + 52, 640) }
 
     func hide() {
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; animator().alphaValue = 0 }) { [weak self] in self?.isHidden = true }
+        style.animate({ [self] in animator().alphaValue = 0 }) { [weak self] in self?.isHidden = true }
     }
 }

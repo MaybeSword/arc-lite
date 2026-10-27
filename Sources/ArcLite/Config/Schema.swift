@@ -147,6 +147,9 @@ enum Schema {
                   category: "Theme"),
 
         // Glass
+        OptionDef(key: "window-glass-style", kind: .choice(["liquid", "classic"]), defaults: ["liquid"],
+                  description: "liquid = macOS 26 Liquid Glass for the window and its controls; classic = NSVisualEffectView frosted glass. liquid falls back to classic before macOS 26.",
+                  category: "Glass"),
         OptionDef(key: "window-glass-material", kind: .choice(materials), defaults: ["sidebar"],
                   description: "NSVisualEffectView material behind the sidebar and window.",
                   category: "Glass"),
@@ -169,7 +172,27 @@ enum Schema {
                   description: "Let pages without a background show the glass through them.",
                   category: "Glass"),
 
+        // Window
+        OptionDef(key: "window-titlebar", kind: .choice(["unified", "compact"]), defaults: ["unified"],
+                  description: "unified = tall title bar like Safari and Finder, the window buttons line up with the sidebar buttons; compact = short title bar.",
+                  category: "Window"),
+        OptionDef(key: "animation-duration", kind: .double(0...1), defaults: ["0.2"],
+                  description: "Length of interface animations in seconds (hover, sidebar, command bar, notices). 0 turns them off.",
+                  category: "Window"),
+        OptionDef(key: "command-bar-width", kind: .int(360...1200), defaults: ["680"],
+                  description: "Width of the command bar, which opens Spotlight style near the top of the window.",
+                  category: "Window"),
+
         // Sidebar
+        OptionDef(key: "sidebar-tab-style", kind: .choice(["card", "list"]), defaults: ["card"],
+                  description: "card = the selected tab is a raised card, like Safari and Arc; list = a flat rounded highlight, like the Finder sidebar.",
+                  category: "Sidebar"),
+        OptionDef(key: "address-bar-style", kind: .choice(["capsule", "rounded", "plain"]), defaults: ["capsule"],
+                  description: "Shape of the address field: capsule (macOS 26), rounded rectangle, or plain text without a background.",
+                  category: "Sidebar"),
+        OptionDef(key: "address-bar-full-url", kind: .bool, defaults: ["false"],
+                  description: "Show the full address instead of only the site name, like Safari's Show full website address.",
+                  category: "Sidebar"),
         OptionDef(key: "sidebar-width", kind: .int(160...600), defaults: ["260"],
                   description: "Sidebar width in points.", category: "Sidebar"),
         OptionDef(key: "sidebar-position", kind: .choice(["left", "right"]), defaults: ["left"],

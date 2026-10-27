@@ -1,6 +1,6 @@
 import AppKit
 
-/// Arc-style command bar: open URLs, search, switch tabs and run commands.
+/// Spotlight style command bar: open URLs, search, switch tabs and run commands.
 final class CommandBar: NSView, NSTextFieldDelegate {
     struct Item {
         let title: String
@@ -10,53 +10,73 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     }
 
     unowned let browser: BrowserController
-    private let panel = NSVisualEffectView()
+    /// Carries the shadow; `surface` clips to the rounded shape.
+    private let panel = NSView()
+    private let surface = GlassSurface()
+    private let searchIcon = NSImageView()
     private let field = NSTextField()
-    private let results = NSStackView()
+    private let divider = NSView()
+    private let results = FlippedStack()
     private var items: [Item] = []
     private var selected = 0
     /// true = opening a new tab; false = changing the current tab.
     private var newTabMode = true
+    private var style = UIStyle.current
 
     init(browser: BrowserController) {
         self.browser = browser
         super.init(frame: .zero)
-        panel.material = .hudWindow
-        panel.blendingMode = .withinWindow
-        panel.state = .active
         panel.wantsLayer = true
-        panel.layer?.cornerRadius = 14
-        panel.layer?.masksToBounds = true
+        panel.shadow = NSShadow()
+        panel.layer?.shadowColor = NSColor.black.cgColor
+        panel.layer?.shadowOpacity = 0.28
+        panel.layer?.shadowRadius = 30
+        panel.layer?.shadowOffset = CGSize(width: 0, height: -12)
         addSubview(panel)
+        surface.autoresizingMask = [.width, .height]
+        panel.addSubview(surface)
 
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 20)
         field.placeholderString = "Search, enter a URL, or type a command"
         field.delegate = self
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        searchIcon.contentTintColor = .secondaryLabelColor
+        divider.wantsLayer = true
         results.orientation = .vertical
         results.alignment = .leading
-        results.spacing = 2
-        for v in [field, results] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; panel.addSubview(v) }
-        NSLayoutConstraint.activate([
-            field.topAnchor.constraint(equalTo: panel.topAnchor, constant: 16),
-            field.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 18),
-            field.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -18),
-            results.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 12),
-            results.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 8),
-            results.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -8),
-        ])
+        results.spacing = 0
+        for v in [searchIcon, field, divider, results] as [NSView] { surface.content.addSubview(v) }
         isHidden = true
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private var fieldHeight: CGFloat { (style.font.pointSize * 4.3).rounded() }
+    private var rowHeight: CGFloat { (style.font.pointSize * 3.1).rounded() }
+
     override func layout() {
         super.layout()
-        let w = min(640, bounds.width - 40)
-        let h = 70 + CGFloat(min(items.count, 8)) * 36
-        panel.frame = NSRect(x: (bounds.width - w) / 2, y: bounds.height - h - bounds.height * 0.18, width: w, height: h)
+        let w = min(style.commandBarWidth, bounds.width - 40)
+        let rowsH = items.isEmpty ? 0 : CGFloat(items.count) * rowHeight + 13
+        let h = fieldHeight + rowsH
+        // Spotlight sits a little above the vertical middle.
+        let top = bounds.height * 0.2
+        panel.frame = NSRect(x: ((bounds.width - w) / 2).rounded(), y: (bounds.height - top - h).rounded(), width: w, height: h)
+        surface.frame = panel.bounds
+        let c = surface.content.bounds
+        let iconSize = (style.font.pointSize * 1.6).rounded()
+        let pad = (fieldHeight - iconSize) / 2
+        searchIcon.frame = NSRect(x: pad, y: c.height - fieldHeight / 2 - iconSize / 2, width: iconSize, height: iconSize)
+        let fh = field.intrinsicContentSize.height
+        field.frame = NSRect(x: searchIcon.frame.maxX + pad * 0.55, y: c.height - fieldHeight / 2 - fh / 2,
+                             width: c.width - searchIcon.frame.maxX - pad * 1.3, height: fh)
+        divider.frame = NSRect(x: 0, y: c.height - fieldHeight, width: c.width, height: 1)
+        divider.isHidden = items.isEmpty
+        results.frame = NSRect(x: 6, y: 6, width: c.width - 12, height: max(0, c.height - fieldHeight - 7))
     }
 
     // Click outside the panel closes the bar.
@@ -67,17 +87,45 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     var isOpen: Bool { !isHidden }
 
     func show(newTab: Bool, text: String = "") {
+        style = UIStyle.current
+        applyStyle()
         newTabMode = newTab
+        let wasHidden = isHidden
         isHidden = false
         field.stringValue = text
         refresh()
+        layoutSubtreeIfNeeded()
         window?.makeFirstResponder(field)
         field.currentEditor()?.selectAll(nil)
+        if wasHidden {
+            panel.alphaValue = 0
+            panel.layer?.transform = CATransform3DMakeTranslation(0, 10, 0)
+            style.animate { [self] in
+                panel.animator().alphaValue = 1
+                panel.layer?.transform = CATransform3DIdentity
+            }
+        }
     }
 
     func hide() {
-        isHidden = true
+        guard !isHidden else { return }
         window?.makeFirstResponder(browser.activeTab?.webView)
+        style.animate({ [self] in panel.animator().alphaValue = 0 }) { [weak self] in
+            self?.isHidden = true
+            self?.panel.alphaValue = 1
+        }
+    }
+
+    private func applyStyle() {
+        let theme = browser.theme
+        let r = style.liquid ? fieldHeight / 2 : style.panelRadius
+        surface.configure(style: style, radius: r, material: .popover)
+        appearance = NSAppearance(named: theme.dark ? .darkAqua : .aqua)
+        field.font = .systemFont(ofSize: (style.font.pointSize * 1.7).rounded(), weight: .regular)
+        field.textColor = .labelColor
+        searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: (style.font.pointSize * 1.45).rounded(), weight: .medium))
+        divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
     }
 
     func controlTextDidChange(_ obj: Notification) { refresh() }
@@ -115,7 +163,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         // Open tabs across all Spaces.
         for (si, space) in browser.spaces.enumerated() {
             for tab in space.allTabs where !lq.isEmpty && (tab.displayTitle.lowercased().contains(lq) || (tab.url?.absoluteString.lowercased().contains(lq) ?? false)) {
-                out.append(Item(title: tab.displayTitle, subtitle: "Switch to tab · \(space.spec.emoji) \(space.spec.name)", symbol: "square.on.square") { [weak browser] in
+                out.append(Item(title: tab.displayTitle, subtitle: "Switch to Tab · \(space.spec.emoji) \(space.spec.name)", symbol: "square.on.square") { [weak browser] in
                     browser?.switchSpace(to: si); browser?.select(tab)
                 })
             }
@@ -132,8 +180,9 @@ final class CommandBar: NSView, NSTextFieldDelegate {
 
     private func renderRows() {
         results.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let accent = browser.theme.accent
         for (i, it) in items.enumerated() {
-            let row = CommandRow(item: it, selected: i == selected, accent: browser.theme.accent) { [weak self] in
+            let row = CommandRow(item: it, selected: i == selected, accent: accent, style: style, height: rowHeight) { [weak self] in
                 self?.hide(); it.run()
             }
             results.addArrangedSubview(row)
@@ -144,33 +193,41 @@ final class CommandBar: NSView, NSTextFieldDelegate {
 
 private final class CommandRow: NSView {
     private let run: () -> Void
-    init(item: CommandBar.Item, selected: Bool, accent: NSColor, run: @escaping () -> Void) {
+    init(item: CommandBar.Item, selected: Bool, accent: NSColor, style: UIStyle, height: CGFloat, run: @escaping () -> Void) {
         self.run = run
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 8
-        layer?.backgroundColor = selected ? accent.withAlphaComponent(0.35).cgColor : nil
-        heightAnchor.constraint(equalToConstant: 34).isActive = true
-        let icon = NSImageView(image: NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil) ?? NSImage())
+        layer?.cornerRadius = style.liquid ? height / 2.6 : style.rowRadius
+        layer?.cornerCurve = .continuous
+        // Spotlight: the selected result is filled with the accent color and its text turns white.
+        let onAccent = accent.contrastingLabel
+        layer?.backgroundColor = selected ? accent.cgColor : nil
+        heightAnchor.constraint(equalToConstant: height).isActive = true
+        let size = style.font.pointSize
+        let icon = NSImageView(image: NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size + 3, weight: .regular)) ?? NSImage())
+        icon.contentTintColor = selected ? onAccent : .secondaryLabelColor
         let t = NSTextField(labelWithString: item.title)
-        t.font = .systemFont(ofSize: 14)
+        t.font = .systemFont(ofSize: size + 1, weight: .regular)
+        t.textColor = selected ? onAccent : .labelColor
         t.lineBreakMode = .byTruncatingTail
         t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let s = NSTextField(labelWithString: item.subtitle)
-        s.font = .systemFont(ofSize: 12)
-        s.textColor = .secondaryLabelColor
+        s.font = .systemFont(ofSize: size - 1)
+        s.textColor = selected ? onAccent.withAlphaComponent(0.8) : .secondaryLabelColor
         s.lineBreakMode = .byTruncatingTail
         for v in [icon, t, s] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        let pad = (height * 0.36).rounded()
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: pad),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 18),
-            t.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+            icon.widthAnchor.constraint(equalToConstant: (size * 1.6).rounded()),
+            t.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: pad * 0.7),
             t.centerYAnchor.constraint(equalTo: centerYAnchor),
-            s.leadingAnchor.constraint(greaterThanOrEqualTo: t.trailingAnchor, constant: 10),
-            s.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            s.leadingAnchor.constraint(greaterThanOrEqualTo: t.trailingAnchor, constant: pad),
+            s.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -pad),
             s.centerYAnchor.constraint(equalTo: centerYAnchor),
-            s.widthAnchor.constraint(lessThanOrEqualToConstant: 220),
+            s.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.4),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
