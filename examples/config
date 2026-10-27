@@ -1,0 +1,46 @@
+# Example ArcLite config: a complete setup.
+# Copy to ~/.config/arclite/config, or include it:  config-file = ~/dev/arc-lite/examples/config
+
+# ── Look ──
+theme = wallpaper
+wallpaper-theme-mode = auto
+wallpaper-palette-colors = 3
+window-glass-material = sidebar
+window-glass-opacity = 0.92
+window-glass-blur = 20
+window-tint-opacity = 0.18
+page-corner-radius = 12
+page-inset = 8
+font-size = 13
+
+# ── Sidebar ──
+sidebar-width = 260
+sidebar-position = left
+sidebar-auto-hide = false
+
+# ── Spaces (each gets its own cookies) ──
+space = Personal,auto,🏠
+space = Work,#5e81ac,💼
+space = Research,auto,🔬
+
+# ── Search ──
+search-engine = https://duckduckgo.com/?q={query}
+search-engine = g,https://www.google.com/search?q={query}
+search-engine = gh,https://github.com/search?q={query}
+search-engine = mdn,https://developer.mozilla.org/en-US/search?q={query}
+
+# ── Tabs and memory ──
+tab-freeze-timeout = 10m
+tab-discard-timeout = 45m
+tab-freeze-exclude = music.apple.com
+tab-freeze-exclude = meet.google.com
+tab-archive-timeout = 12h
+
+# ── Keys (added to the defaults) ──
+keybind = cmd+shift+n=new-tab
+keybind = cmd+s=unbind
+keybind = cmd+backslash=toggle-sidebar
+
+# ── Page styling ──
+# user-css = ~/.config/arclite/user.css
+# site-css = github.com,~/.config/arclite/github.css
