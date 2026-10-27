@@ -945,7 +945,18 @@ private extension String {
 extension WKWebView {
     /// Local files need loadFileURL so WebKit grants read access to the file's folder.
     func open(_ url: URL) {
-        if url.isFileURL { loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) }
+        if url.isFileURL { loadFileURL(url, allowingReadAccessTo: Self.readAccessScope(for: url)) }
         else { load(URLRequest(url: url)) }
+    }
+
+    /// The file's folder, so relative images and styles load. A file sitting directly in "/", the
+    /// home folder or a parent of it only gets itself: granting its folder would let the page's
+    /// process read the whole disk or home folder.
+    static func readAccessScope(for url: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        let file = url.standardizedFileURL
+        let dir = file.deletingLastPathComponent().standardizedFileURL
+        let comps = dir.pathComponents, homeComps = home.standardizedFileURL.pathComponents
+        let tooBroad = comps.count <= 2 || (comps.count <= homeComps.count && Array(homeComps.prefix(comps.count)) == comps)
+        return tooBroad ? file : dir
     }
 }
