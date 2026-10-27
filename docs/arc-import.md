@@ -13,7 +13,8 @@ ArcLite can read Arc's sidebar file and recreate your Spaces and pinned tabs.
 
    Point it at a copy if you prefer. ArcLite only reads the file and never writes to it.
 3. A notice reports how many pinned tabs and Spaces were added. Running the import again
-   is safe: Spaces are matched by name and pinned tabs by URL, so nothing is duplicated.
+   is safe: Spaces are matched by name and pinned tabs by URL within their Space, so nothing is
+   duplicated. A URL pinned twice in one Arc Space is added once (the first one, with its folder).
 
 Problems that do not stop the import (a tab without a URL, a dangling id, an unknown item kind)
 are written to the log file (`log-file`). A file that is missing, not JSON, or not an Arc
@@ -23,13 +24,13 @@ sidebar stops the import with a message saying why.
 
 | Arc                                                      | ArcLite                                   |
 |----------------------------------------------------------|-------------------------------------------|
-| Space `title`                                            | Space name (empty title: "Arc Space N")   |
+| Space `title`                                            | Space name (empty title: "Arc Space N"; repeated titles get " 2", " 3") |
 | `customInfo.iconType.emoji_v2` (or `emoji` code point)   | Space emoji (else first letter of name)   |
 | `customInfo.windowTheme.primaryColorPalette.midTone`     | Space color as `#RRGGBB`                  |
 | (else the theme's background color)                      |                                           |
 | Pinned section (`containerIDs` after `"pinned"`)         | Pinned tabs                               |
 | Item with `data.tab.savedURL`                            | Pinned tab (title: item `title`, else `savedTitle`) |
-| Item with `data.list` (or children and no tab data)      | Folder (flattened in the app for now)     |
+| Item with `data.list` (or children and no tab data)      | Pinned folder; nested ones become one level named "Outer / Inner" |
 | Unpinned section (`"unpinned"`)                          | Counted only, not imported                |
 | Favourites (`topAppsContainerIDs`, per profile)          | Parsed, not imported (see below)          |
 
@@ -39,8 +40,8 @@ sidebar stops the import with a message saying why.
 - Favourites. The parser returns them per Space (by profile) and per profile, but the app does
   not turn them into pinned tabs. They are shared across every Space of a profile, so adding
   them to each Space would duplicate them. A favourites row can be added later.
-- Folder structure in the app. The tree is parsed; the app currently flattens it into a plain
-  pinned list in order, with tab titles unchanged.
+- Deep folder structure. Nested folders become one folder level named "Outer / Inner".
+  A folder with no tabs anywhere inside is not created (ArcLite folders exist only through their tabs).
 - Profiles, split views, easels, notes and other item kinds without a tab URL.
 - Cookies, passwords and history. Arc does not store them in this file.
 
@@ -76,3 +77,7 @@ ARC_SIDEBAR_FILE=/path/to/copy.json swift test --filter testRealFileCountsIfProv
 ```
 
 It prints counts only.
+
+The app-side mapping (`Sources/ArcLite/Browser/ArcImport.swift`) is tested in `ArcLiteTests/ArcImportTests`.
+With `ARC_SIDEBAR_FILE` set, `testRealFileAdapterIfProvided` also imports the file twice and checks that the
+second import adds nothing. It prints counts only.
