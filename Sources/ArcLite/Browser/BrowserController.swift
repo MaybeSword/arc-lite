@@ -363,7 +363,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         if newTab || activeTab == nil { openTab(url: url) }
         else if let t = activeTab {
             t.url = url
-            if let w = t.webView { w.load(URLRequest(url: url)) } else { select(t) }
+            if let w = t.webView { w.open(url) } else { select(t) }
         }
     }
 
@@ -495,7 +495,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         MediaTracker.install(on: cfg, handler: self)
         let w = WKWebView(frame: content.bounds, configuration: cfg)
         attach(w, to: tab)
-        if !restoreInteraction(tab, into: w), let u = tab.url { w.load(URLRequest(url: u)) }
+        if !restoreInteraction(tab, into: w), let u = tab.url { w.open(u) }
     }
 
     private func attach(_ w: WKWebView, to tab: Tab) {
@@ -914,4 +914,12 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
 
 private extension String {
     func trimmingSuffix(_ x: String) -> String { hasSuffix(x) ? String(dropLast(x.count)) : self }
+}
+
+extension WKWebView {
+    /// Local files need loadFileURL so WebKit grants read access to the file's folder.
+    func open(_ url: URL) {
+        if url.isFileURL { loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) }
+        else { load(URLRequest(url: url)) }
+    }
 }

@@ -11,6 +11,8 @@ enum CLI {
 
     /// Handles CLI flags. Returns an exit code, or nil to launch the app.
     static func run(_ args: [String]) -> Int32? {
+        // `--list-options | head` must not kill the process with SIGPIPE.
+        signal(SIGPIPE, SIG_IGN)
         func out(_ s: String) { FileHandle.standardOutput.write(s.data(using: .utf8)!) }
         func err(_ s: String) { FileHandle.standardError.write(s.data(using: .utf8)!) }
         switch args.first {
