@@ -449,6 +449,16 @@ final class BrowserController: NSObject, NSWindowDelegate {
         scheduleSave()
     }
 
+    /// Selects the first tab showing `url`, or opens a new one (measurement runs).
+    func selectOrOpen(url: URL) {
+        if let t = spaces.flatMap(\.allTabs).first(where: { $0.url == url }) { select(t) } else { openTab(url: url) }
+    }
+
+    /// Closes every unpinned tab in every Space (measurement runs).
+    func closeAllUnpinnedTabs() {
+        for s in spaces { for t in s.today { close(t) } }
+    }
+
     func togglePin(_ tab: Tab) {
         guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         if tab.pinned {
@@ -544,6 +554,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private func destroy(_ tab: Tab) {
         tab.observations = []
+        if let ucc = tab.webView?.configuration.userContentController,
+           !spaces.contains(where: { $0.allTabs.contains { $0 !== tab && $0.webView?.configuration.userContentController === ucc } }) {
+            // A popup shares its opener's controller, so only the last web view using it detaches it.
+            MediaTracker.uninstall(from: ucc)
+        }
         tab.webView?.stopLoading()
         tab.webView?.removeFromSuperview()
         tab.webView = nil
