@@ -23,6 +23,8 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     private var newTabMode = true
     /// Find in page (⌘F): Enter searches the current page instead of the web.
     private var findMode = false
+    /// Bumped by show(); a fade-out started earlier must not hide a bar that was reopened meanwhile.
+    private var generation = 0
     private var lastFind = ""
     private var style = UIStyle.current
 
@@ -94,10 +96,13 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         applyStyle()
         newTabMode = newTab
         findMode = find
+        generation += 1
         field.placeholderString = find ? "Find in page" : "Search, enter a URL, or type a command"
         let text = find ? lastFind : text
         let wasHidden = isHidden
         isHidden = false
+        // Reopened during a fade-out: cancel the fade.
+        if !wasHidden { panel.alphaValue = 1 }
         field.stringValue = text
         refresh()
         layoutSubtreeIfNeeded()
@@ -116,9 +121,11 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     func hide() {
         guard !isHidden else { return }
         window?.makeFirstResponder(browser.activeTab?.webView)
+        let gen = generation
         style.animate({ [self] in panel.animator().alphaValue = 0 }) { [weak self] in
-            self?.isHidden = true
-            self?.panel.alphaValue = 1
+            guard let self, self.generation == gen else { return }
+            self.isHidden = true
+            self.panel.alphaValue = 1
         }
     }
 
@@ -142,7 +149,8 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         case #selector(NSResponder.moveUp(_:)): select(selected - 1); return true
         case #selector(NSResponder.cancelOperation(_:)): hide(); return true
         case #selector(NSResponder.insertNewline(_:)):
-            if items.indices.contains(selected) { let it = items[selected]; hide(); it.run() }
+            // In find mode the bar stays open so Enter again moves to the next match.
+            if items.indices.contains(selected) { let it = items[selected]; if !findMode { hide() }; it.run() }
             return true
         default: return false
         }

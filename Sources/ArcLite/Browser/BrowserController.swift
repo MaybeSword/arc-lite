@@ -30,6 +30,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var savedBlockedNoticeShown = false
     private var lifecycleTimer: Timer?
     private var memoryPressure: DispatchSourceMemoryPressure?
+    private var downloadNames: [ObjectIdentifier: String] = [:]
     /// Closed Today tabs by Space name, so a reopen never lands in another Space's cookie jar.
     private var closedTabs: [(URL, String)] = []
     private var sidebarShown = true
@@ -434,7 +435,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         scheduleSave()
     }
 
-    func close(_ tab: Tab) {
+    /// `remember: false` keeps the tab out of reopen-closed-tab history (download-only tabs).
+    func close(_ tab: Tab, remember: Bool = true) {
         guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         if tab.pinned {
             // Closing a pinned tab unloads it and sends it back to its pinned URL (Arc behavior).
@@ -444,7 +446,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if wasActive { sp.activeTabID = sp.today.last?.id }
         } else {
             let keep = config.int("closed-tab-history")
-            if let u = tab.url, keep > 0 { closedTabs.append((u, sp.spec.name)) }
+            if remember, let u = tab.url, keep > 0 { closedTabs.append((u, sp.spec.name)) }
             if closedTabs.count > keep { closedTabs.removeFirst(closedTabs.count - keep) }
             let order = sp.pinned + sp.today.reversed()
             let idx = order.firstIndex { $0 === tab } ?? 0
@@ -539,6 +541,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
             },
             w.observe(\.url, options: [.new]) { [weak self, weak tab] w, _ in
                 guard let tab, let u = w.url else { return }
+                // A web view torn down or reset mid-load reports about:blank; keep the real address.
+                if u.absoluteString == "about:blank", let old = tab.url, old.absoluteString != "about:blank" { return }
                 tab.url = u
                 self?.tabChanged(tab)
             },
@@ -896,7 +900,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
         // A Today tab opened only to download a file would stay blank and download again on relaunch.
-        if webView.backForwardList.currentItem == nil, let (t, _) = tab(for: webView), !t.pinned { close(t) }
+        if webView.backForwardList.currentItem == nil, let (t, _) = tab(for: webView), !t.pinned { close(t, remember: false) }
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
@@ -916,10 +920,15 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             dest = dir.appendingPathComponent("\(base) \(n)" + (ext.isEmpty ? "" : ".\(ext)"))
         }
         showNotice("Downloading \(dest.lastPathComponent)…")
+        downloadNames[ObjectIdentifier(download)] = dest.lastPathComponent
         completionHandler(dest)
     }
 
-    func downloadDidFinish(_ download: WKDownload) { showNotice("Download finished") }
+    func downloadDidFinish(_ download: WKDownload) {
+        let name = downloadNames.removeValue(forKey: ObjectIdentifier(download)) ?? "file"
+        showNotice("Downloaded \(name)")
+        Log.write("download: finished \(name)")
+    }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) { showNotice("Download failed: \(error.localizedDescription)") }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
