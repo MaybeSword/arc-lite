@@ -45,7 +45,7 @@ final class ConfigManager {
     func reload(manual: Bool = false) -> [Diagnostic] {
         let parsed = ConfigParser.parse(file: Self.configFile)
         let (newConfig, buildDiags) = Config.build(entries: parsed.entries, previous: config)
-        let diags = parsed.diagnostics + buildDiags
+        let diags = ConfigParser.report(parsed.diagnostics + buildDiags, files: parsed.files)
         let old = config
         config = newConfig
         if launchConfig == nil { launchConfig = newConfig }

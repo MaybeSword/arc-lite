@@ -17,14 +17,19 @@ enum CLI {
         case "--show-config":
             let parsed = ConfigParser.parse(file: ConfigManager.configFile)
             let (cfg, diags) = Config.build(entries: parsed.entries, previous: .defaults)
-            for d in parsed.diagnostics + diags { err("warning: \(d)\n") }
+            for d in ConfigParser.report(parsed.diagnostics + diags, files: parsed.files) { err("warning: \(d)\n") }
             out("# Effective config (defaults + \(ConfigManager.configFile.path))\n" + cfg.render())
             return 0
         case "--validate-config":
             let file = ConfigManager.configFile
+            if !FileManager.default.fileExists(atPath: file.path) {
+                // A missing default file is fine (defaults apply); a missing --config file is almost surely a typo.
+                if ConfigManager.overridePath != nil { err("\(file.path): file not found\n"); return 1 }
+                out("\(file.path): not found, defaults apply\n"); return 0
+            }
             let parsed = ConfigParser.parse(file: file)
             let (_, diags) = Config.build(entries: parsed.entries, previous: .defaults)
-            let all = parsed.diagnostics + diags
+            let all = ConfigParser.report(parsed.diagnostics + diags, files: parsed.files)
             if all.isEmpty {
                 out("\(file.path): OK (\(parsed.entries.count) setting(s) in \(parsed.files.count) file(s))\n")
                 return 0

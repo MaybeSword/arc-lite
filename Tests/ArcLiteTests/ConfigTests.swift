@@ -134,4 +134,78 @@ final class ConfigTests: XCTestCase {
         _ = load(String(repeating: "a", count: 1_000_000) + " = " + String(repeating: "=", count: 100_000))
         _ = load("keybind = " + String(repeating: "+", count: 10_000))
     }
+
+    private func loadData(_ data: Data) -> (Config, [Diagnostic]) {
+        let u = dir.appendingPathComponent("config")
+        try! data.write(to: u)
+        let parsed = ConfigParser.parse(file: u)
+        let (c, d) = Config.build(entries: parsed.entries, previous: .defaults)
+        return (c, ConfigParser.report(parsed.diagnostics + d, files: parsed.files))
+    }
+
+    func testWindowsLineEndingsAndBOM() {
+        let text = "\u{FEFF}sidebar-width = 300\r\ntheme = none\r\nfoo = bar\r\nfont-size = 99\r\n"
+        let (c, d) = loadData(Data(text.utf8))
+        XCTAssertEqual(c.int("sidebar-width"), 300)
+        XCTAssertEqual(c.string("theme"), "none")
+        XCTAssertEqual(d.map(\.line), [3, 4], "CRLF must not double line numbers")
+        // Old Mac style lone CR.
+        let (c2, d2) = loadData(Data("sidebar-width = 310\rfoo = 1\r".utf8))
+        XCTAssertEqual(c2.int("sidebar-width"), 310)
+        XCTAssertEqual(d2.map(\.line), [2])
+    }
+
+    func testInvalidUTF8LineIsReportedOthersKept() {
+        var data = Data("sidebar-width = 300\n".utf8)
+        data.append(contentsOf: [0xFF, 0xFE, 0x20, 0x41, 0x0A])
+        data.append(contentsOf: Data("font-size = 15\n".utf8))
+        let (c, d) = loadData(data)
+        XCTAssertEqual(c.int("sidebar-width"), 300)
+        XCTAssertEqual(c.double("font-size"), 15)
+        XCTAssertEqual(d.count, 1)
+        XCTAssertEqual(d[0].line, 2)
+        XCTAssertTrue(d[0].message.contains("UTF-8"))
+    }
+
+    func testHugeFileIsRejectedFast() {
+        let line = Data("nonsense-key-here = 1\n".utf8)
+        var data = Data(capacity: ConfigParser.maxFileSize + line.count)
+        while data.count <= ConfigParser.maxFileSize { data.append(line) }
+        let start = Date()
+        let (c, d) = loadData(data)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        XCTAssertEqual(c, .defaults)
+        XCTAssertEqual(d.count, 1)
+        XCTAssertTrue(d[0].message.contains("larger than"))
+    }
+
+    func testManyProblemsAreCappedAndFast() {
+        let text = String(repeating: "sidebr-wdth = 1\nsidebar-width = 1\n", count: 20_000)
+        let start = Date()
+        let (_, d) = loadData(Data(text.utf8))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        XCTAssertEqual(d.count, ConfigParser.maxDiagnostics + 1)
+        XCTAssertTrue(d.last!.message.contains("39900 more"))
+        // Parser and value problems come out in line order.
+        XCTAssertEqual(Array(d.prefix(4).map(\.line)), [1, 2, 3, 4])
+    }
+
+    func testBadDurationsRejected() {
+        for v in ["-5", "-5s", "nan", "inf", "1e400", "-0.5"] {
+            XCTAssertNil(ConfigValue.duration(v), v)
+            XCTAssertNotNil(OptionKind.duration.validate(v), v)
+        }
+        XCTAssertEqual(ConfigValue.duration("0.5"), 0.5)
+    }
+
+    func testBadLineKeepsEarlierGoodLineOfSameFile() {
+        let (c, d) = load("sidebar-width = 300\nsidebar-width = abc\n")
+        XCTAssertEqual(c.int("sidebar-width"), 300)
+        XCTAssertTrue(d[0].message.contains("keeping 300"))
+    }
+
+    func testMissingKeyMessage() {
+        let (_, d) = load("= 5\n")
+        XCTAssertEqual(d.first?.message, "missing key before =")
+    }
 }
