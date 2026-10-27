@@ -131,7 +131,9 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `user-css` | path | *(unset)* | CSS file injected into every page. Edits apply live. |
-| `site-css` | domain,path | *(unset)* | CSS file for one site (subdomains included). *Repeatable.* |
+| `site-css` | domain,path | *(unset)* | CSS file for one site (subdomains included, a leading www. is ignored). *Repeatable.* |
+| `user-css-watch-latency` | duration (e.g. 90s, 15m, 1h) | `0.1s` | How long to wait after a CSS file changes before re-applying it (merges bursts of saves). |
+| `user-css-poll-interval` | duration (e.g. 90s, 15m, 1h) | `2s` | Fallback check for CSS files whose folder doesn't exist yet and so can't be watched. 0 disables. |
 | `user-agent` | string | *(unset)* | Custom user agent. Empty = Safari's. Applies to new tabs. |
 | `developer-extras` | bool | `true` | Allow Inspect Element (right-click a page). |
 | `downloads-folder` | path | `~/Downloads` | Where downloads are saved. |
