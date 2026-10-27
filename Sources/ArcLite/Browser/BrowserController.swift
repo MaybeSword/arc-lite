@@ -417,7 +417,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func togglePin(_ tab: Tab) {
         guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         if tab.pinned {
-            sp.pinned.removeAll { $0 === tab }; tab.pinned = false; tab.pinnedURL = nil; sp.today.append(tab)
+            sp.pinned.removeAll { $0 === tab }; tab.pinned = false; tab.pinnedURL = nil; tab.folder = nil; sp.today.append(tab)
         } else {
             sp.today.removeAll { $0 === tab }; tab.pinned = true; tab.pinnedURL = tab.url; sp.pinned.append(tab)
         }
@@ -642,7 +642,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             func make(_ st: SavedState.SavedTab, pinned: Bool) -> Tab? {
                 guard let u = URL(string: st.url) else { return nil }
                 let t = Tab(url: u, title: st.title, pinned: pinned, lastActive: st.lastActive ?? Date())
-                if pinned { t.pinnedURL = st.pinnedURL.flatMap(URL.init(string:)) ?? u }
+                if pinned { t.pinnedURL = st.pinnedURL.flatMap(URL.init(string:)) ?? u; t.folder = st.folder }
                 return t
             }
             s.pinned = saved.pinned.compactMap { make($0, pinned: true) }
@@ -664,7 +664,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func saveNow() {
         for s in spaces {
             func st(_ t: Tab) -> SavedState.SavedTab {
-                .init(url: t.url?.absoluteString ?? "about:blank", title: t.title, pinnedURL: t.pinnedURL?.absoluteString, lastActive: t.lastActive)
+                .init(url: t.url?.absoluteString ?? "about:blank", title: t.title, pinnedURL: t.pinnedURL?.absoluteString,
+                      lastActive: t.lastActive, folder: t.folder)
             }
             state.spaces[s.spec.name] = .init(pinned: s.pinned.map(st), today: s.today.map(st),
                                               activeIndex: s.allTabs.firstIndex { $0.id == s.activeTabID })
@@ -686,8 +687,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
                     syncSpaces()
                 }
                 guard let target = spaces.first(where: { $0.spec.name == sp.spec.name }) else { continue }
-                for (title, url) in sp.pinned where !target.pinned.contains(where: { $0.pinnedURL == url }) {
+                for (title, url, folder) in sp.pinned where !target.pinned.contains(where: { $0.pinnedURL == url }) {
                     let t = Tab(url: url, title: title, pinned: true)
+                    t.folder = folder
                     target.pinned.append(t); added += 1
                 }
             }
