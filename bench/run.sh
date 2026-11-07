@@ -4,6 +4,9 @@
 #
 #   bench/run.sh APP N "120 900"
 #
+# EXTRA_CONFIG adds config lines (e.g. "content-blocking = true"). FILTERS points at a
+# filters folder from an earlier run, so blocking lists are compiled before the first page loads.
+#
 # The profile turns off session restore and memory-pressure discards, so the numbers
 # don't depend on whatever else the Mac is doing. Everything else is the default config.
 set -e
@@ -11,7 +14,8 @@ APP=$1; N=$2; SAMPLES=${3:-"120 900"}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIR=$(mktemp -d /tmp/arclite-bench.XXXXXX)
 head -n "$N" "$ROOT/bench/urls-30.txt" > "$DIR/urls"
-printf 'restore-session = false\ntab-discard-on-memory-pressure = false\n' > "$DIR/config"
+printf 'restore-session = false\ntab-discard-on-memory-pressure = false\n%b\n' "${EXTRA_CONFIG:-}" > "$DIR/config"
+[ -n "$FILTERS" ] && cp -R "$FILTERS" "$DIR/filters"
 open -n "$APP" --args --config "$DIR/config" --open-urls-file "$DIR/urls"
 sleep 3
 PID=$(pgrep -n -x ArcLite)
