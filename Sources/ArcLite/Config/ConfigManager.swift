@@ -83,6 +83,20 @@ final class ConfigManager {
         for o in observers { o(config, changed) }
     }
 
+    /// Writes one setting to the config file and reloads. Used by the Settings window.
+    func set(_ key: String, _ value: String) {
+        ensureDefaultFile()
+        let file = Self.configFile
+        let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        do {
+            try ConfigEditor.set(key, to: value, in: text).write(to: file, atomically: true, encoding: .utf8)
+        } catch {
+            notify?("Could not save \(key): \(error.localizedDescription)")
+            return
+        }
+        reload()
+    }
+
     func openInEditor() {
         ensureDefaultFile()
         let file = Self.configFile
