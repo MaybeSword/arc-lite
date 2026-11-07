@@ -264,6 +264,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         case "pin-tab": if let t = activeTab { togglePin(t) }
         case "reload-config": ConfigManager.shared.reload(manual: true)
         case "open-config": ConfigManager.shared.openInEditor()
+        case "open-settings": showSettings()
         case "zoom-in": wv?.pageZoom = min((wv?.pageZoom ?? 1) + config.cgFloat("zoom-step"), config.cgFloat("zoom-max"))
         case "zoom-out": wv?.pageZoom = max((wv?.pageZoom ?? 1) - config.cgFloat("zoom-step"), config.cgFloat("zoom-min"))
         case "zoom-reset": wv?.pageZoom = 1
@@ -281,8 +282,16 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
     }
 
+    private var settingsWindow: SettingsWindow?
+
+    func showSettings() {
+        if settingsWindow == nil { settingsWindow = SettingsWindow(browser: self) }
+        settingsWindow?.show()
+    }
+
     func commands() -> [CommandBar.Item] {
         var out: [CommandBar.Item] = [
+            .init(title: "Settings", subtitle: "Tab suspending and memory per Space", icon: "settings") { [weak self] in self?.showSettings() },
             .init(title: "Reload Config", subtitle: ConfigManager.configFile.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"), icon: "reload") { [weak self] in self?.perform("reload-config") },
             .init(title: "Open Config", subtitle: "Edit in your text editor", icon: "document") { [weak self] in self?.perform("open-config") },
             .init(title: "Import from Arc", subtitle: "Spaces and pinned tabs", icon: "download") { [weak self] in self?.perform("import-arc") },

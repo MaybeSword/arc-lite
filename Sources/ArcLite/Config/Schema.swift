@@ -72,7 +72,7 @@ enum Schema {
     static let actions = [
         "new-tab", "close-tab", "reopen-closed-tab", "reload", "hard-reload", "back", "forward",
         "focus-address", "command-bar", "toggle-sidebar", "next-tab", "previous-tab",
-        "next-space", "previous-space", "goto-space:N", "pin-tab", "reload-config", "open-config",
+        "next-space", "previous-space", "goto-space:N", "pin-tab", "reload-config", "open-config", "open-settings",
         "zoom-in", "zoom-out", "zoom-reset", "copy-url", "import-arc", "find",
         "new-window", "new-folder",
         "unbind",
@@ -304,7 +304,7 @@ enum Schema {
                       "cmd+alt+right=next-space", "cmd+alt+left=previous-space",
                       "ctrl+1=goto-space:1", "ctrl+2=goto-space:2", "ctrl+3=goto-space:3",
                       "ctrl+4=goto-space:4", "ctrl+5=goto-space:5",
-                      "cmd+d=pin-tab", "cmd+shift+comma=reload-config", "cmd+comma=open-config",
+                      "cmd+d=pin-tab", "cmd+shift+comma=reload-config", "cmd+comma=open-settings",
                       "cmd+equal=zoom-in", "cmd+minus=zoom-out", "cmd+0=zoom-reset",
                       "cmd+shift+c=copy-url", "cmd+f=find", "cmd+n=new-window",
                   ],

@@ -66,13 +66,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             i.keyEquivalentModifierMask = mods
             return i
         }
-        let openConfig = item("Open Config", #selector(openConfig))
+        let settings = item("Settings…", #selector(openSettings), ",")
+        settings.target = self
+        let openConfig = item("Open Config File", #selector(openConfig))
         openConfig.target = self
         let reloadConfig = item("Reload Config", #selector(reloadConfig))
         reloadConfig.target = self
         sub("ArcLite", [
             item("About ArcLite", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
-            .separator(), openConfig, reloadConfig, .separator(),
+            .separator(), settings, openConfig, reloadConfig, .separator(),
             item("Hide ArcLite", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             item("Show All", #selector(NSApplication.unhideAllApplications(_:))),
@@ -97,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openConfig() { ConfigManager.shared.openInEditor() }
+    @objc private func openSettings() { browser?.showSettings() }
     @objc private func newWindow() { browser?.newWindow() }
     @objc private func reloadConfig() { ConfigManager.shared.reload(manual: true) }
 }
