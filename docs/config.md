@@ -97,7 +97,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `window-titlebar` | unified \| compact | `unified` | unified: tall title bar like Safari and Finder, the window buttons line up with the sidebar buttons. compact: short title bar. |
-| `animation-duration` | number 0...1 | `0.2` | Length of interface animations in seconds (hover, sidebar, command bar, notices). 0 turns them off. |
+| `animation-duration` | number 0...1 | `0.18` | Length of interface animations in seconds (hover, sidebar, command bar, notices). 0 turns them off. With Reduce motion on in System Settings, nothing slides; things only fade. |
 | `command-bar-width` | integer 360...1200 | `680` | Width of the command bar, which opens Spotlight style near the top of the window. |
 | `command-bar-max-results` | integer 1...30 | `8` | Most rows the command bar lists at once. |
 
@@ -121,8 +121,9 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `tab-freeze-timeout` | duration (e.g. 90s, 15m, 1h) | `15m` | Background tabs unused this long are frozen (media paused, timers throttled). 0 = never. |
-| `tab-discard-timeout` | duration (e.g. 90s, 15m, 1h) | `60m` | Background tabs unused this long are unloaded from memory and reload when selected. 0 = never. |
+| `tab-freeze-timeout` | duration (e.g. 90s, 15m, 1h) | `15m` | Background tabs unused this long are paused: media stops and animations freeze. Saves CPU, not memory. 0 = never. |
+| `tab-discard-timeout` | duration (e.g. 90s, 15m, 1h) | `60m` | Background tabs unused this long are suspended: unloaded from memory, then reloaded when you select them. Tabs playing sound or using the camera or microphone are never suspended. 0 = never. |
+| `tab-suspend-pinned` | bool | `false` | Pinned tabs can be paused and suspended like other tabs. Off keeps them loaded. |
 | `tab-freeze-exclude` | string | *(unset)* | Domain never frozen or discarded (subdomains included). *Repeatable.* |
 | `tab-archive-timeout` | duration (e.g. 90s, 15m, 1h) | `12h` | Today (unpinned) tabs unused this long are closed and moved to the archive, like Arc. 0 = never. |
 | `closed-tab-history` | integer 0...1000 | `100` | How many closed tabs reopen-closed-tab remembers. 0 turns it off. |
@@ -156,14 +157,14 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `space` | Name,color\|auto,emoji | `Personal,auto,🏠`<br>`Work,auto,💼` | A Space. color auto takes a wallpaper accent. Any space line replaces the default Spaces. *Repeatable.* |
+| `space` | Name,color\|auto,icon | `Personal,auto,house`<br>`Work,auto,briefcase` | A Space. color auto takes a wallpaper accent. icon is one of house, briefcase, flask, book, code, star, heart, music, leaf, coffee, camera, globe, dot, or a letter. Any space line replaces the default Spaces. *Repeatable.* |
 | `space-separate-cookies` | bool | `true` | Each Space keeps its own cookies, logins and storage. **Restart.** |
 
 ### Keybinds
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `keybind` | mods+key=action | `cmd+t=new-tab`<br>`cmd+w=close-tab`<br>`cmd+shift+t=reopen-closed-tab`<br>`cmd+r=reload`<br>`cmd+shift+r=hard-reload`<br>`cmd+[=back`<br>`cmd+]=forward`<br>`cmd+l=focus-address`<br>`cmd+k=command-bar`<br>`cmd+s=toggle-sidebar`<br>`ctrl+tab=next-tab`<br>`ctrl+shift+tab=previous-tab`<br>`cmd+alt+right=next-space`<br>`cmd+alt+left=previous-space`<br>`ctrl+1=goto-space:1`<br>`ctrl+2=goto-space:2`<br>`ctrl+3=goto-space:3`<br>`ctrl+4=goto-space:4`<br>`ctrl+5=goto-space:5`<br>`cmd+d=pin-tab`<br>`cmd+shift+comma=reload-config`<br>`cmd+comma=open-config`<br>`cmd+equal=zoom-in`<br>`cmd+minus=zoom-out`<br>`cmd+0=zoom-reset`<br>`cmd+shift+c=copy-url`<br>`cmd+f=find`<br>`cmd+n=new-window` | Shortcut. Adds to the defaults; "cmd+t=unbind" removes one, "clear" removes all. Actions: new-tab, close-tab, reopen-closed-tab, reload, hard-reload, back, forward, focus-address, command-bar, toggle-sidebar, next-tab, previous-tab, next-space, previous-space, goto-space:N, pin-tab, reload-config, open-config, zoom-in, zoom-out, zoom-reset, copy-url, import-arc, find, new-window, new-folder, unbind. *Repeatable.* |
+| `keybind` | mods+key=action | `cmd+t=new-tab`<br>`cmd+w=close-tab`<br>`cmd+shift+t=reopen-closed-tab`<br>`cmd+r=reload`<br>`cmd+shift+r=hard-reload`<br>`cmd+[=back`<br>`cmd+]=forward`<br>`cmd+l=focus-address`<br>`cmd+k=command-bar`<br>`cmd+s=toggle-sidebar`<br>`ctrl+tab=next-tab`<br>`ctrl+shift+tab=previous-tab`<br>`cmd+alt+right=next-space`<br>`cmd+alt+left=previous-space`<br>`ctrl+1=goto-space:1`<br>`ctrl+2=goto-space:2`<br>`ctrl+3=goto-space:3`<br>`ctrl+4=goto-space:4`<br>`ctrl+5=goto-space:5`<br>`cmd+d=pin-tab`<br>`cmd+shift+comma=reload-config`<br>`cmd+comma=open-settings`<br>`cmd+equal=zoom-in`<br>`cmd+minus=zoom-out`<br>`cmd+0=zoom-reset`<br>`cmd+shift+c=copy-url`<br>`cmd+f=find`<br>`cmd+n=new-window` | Shortcut. Adds to the defaults; "cmd+t=unbind" removes one, "clear" removes all. Actions: new-tab, close-tab, reopen-closed-tab, reload, hard-reload, back, forward, focus-address, command-bar, toggle-sidebar, next-tab, previous-tab, next-space, previous-space, goto-space:N, pin-tab, reload-config, open-config, open-settings, zoom-in, zoom-out, zoom-reset, copy-url, import-arc, find, new-window, new-folder, unbind. *Repeatable.* |
 
 ### Pages
 
