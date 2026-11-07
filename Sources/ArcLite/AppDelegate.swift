@@ -2,6 +2,7 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var browser: BrowserController?
+    private var welcome: WelcomeWindow?
     /// URLs and files AppKit hands over before applicationDidFinishLaunching (launch by clicking a link).
     private var pendingURLs: [URL] = []
 
@@ -17,6 +18,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for u in CLI.urlsToOpen() + pendingURLs { browser.openTab(url: u) }
         pendingURLs = []
         installMeasurementSignals()
+        if WelcomeWindow.shouldShow {
+            let welcome = WelcomeWindow(browser: browser)
+            self.welcome = welcome
+            welcome.show(over: NSApp.mainWindow ?? NSApp.windows.first)
+        }
         // Notices from the first load were sent before the window existed.
         if let first = diags.first {
             browser.showNotice(diags.count == 1 ? first.description : "\(first.description) (+\(diags.count - 1) more, see log)")
@@ -73,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let reloadConfig = item("Reload Config", #selector(reloadConfig))
         reloadConfig.target = self
         sub("ArcLite", [
-            item("About ArcLite", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            { let i = item("About ArcLite", #selector(showAbout)); i.target = self; return i }(),
             .separator(), settings, openConfig, reloadConfig, .separator(),
             item("Hide ArcLite", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
@@ -96,6 +102,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Toggle Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])
         NSApp.mainMenu = main
+    }
+
+    @objc private func showAbout() {
+        let credits = NSAttributedString(
+            string: "A small browser for macOS with Spaces, a sidebar and one config file. Built on WebKit. MIT License.",
+            attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor])
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits, .applicationName: "ArcLite"])
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc private func openConfig() { ConfigManager.shared.openInEditor() }
