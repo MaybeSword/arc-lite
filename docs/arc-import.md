@@ -25,12 +25,12 @@ sidebar stops the import with a message saying why.
 | Arc                                                      | ArcLite                                   |
 |----------------------------------------------------------|-------------------------------------------|
 | Space `title`                                            | Space name (empty title: "Arc Space N"; repeated titles get " 2", " 3") |
-| `customInfo.iconType.emoji_v2` (or `emoji` code point)   | Space emoji (else first letter of name)   |
+| `customInfo.iconType.emoji_v2` (or `emoji` code point)   | Space icon: the nearest one in the icon set, else the first letter |
 | `customInfo.windowTheme.primaryColorPalette.midTone`     | Space color as `#RRGGBB`                  |
 | (else the theme's background color)                      |                                           |
 | Pinned section (`containerIDs` after `"pinned"`)         | Pinned tabs                               |
 | Item with `data.tab.savedURL`                            | Pinned tab (title: item `title`, else `savedTitle`) |
-| Item with `data.list` (or children and no tab data)      | Pinned folder; nested ones become one level named "Outer / Inner" |
+| Item with `data.list` (or children and no tab data)      | Pinned folder, nested the same way as in Arc (empty ones too) |
 | Unpinned section (`"unpinned"`)                          | Counted only, not imported                |
 | Favourites (`topAppsContainerIDs`, per profile)          | Parsed, not imported (see below)          |
 
@@ -40,8 +40,6 @@ sidebar stops the import with a message saying why.
 - Favourites. The parser returns them per Space (by profile) and per profile, but the app does
   not turn them into pinned tabs. They are shared across every Space of a profile, so adding
   them to each Space would duplicate them. A favourites row can be added later.
-- Deep folder structure. Nested folders become one folder level named "Outer / Inner".
-  A folder with no tabs anywhere inside is not created (ArcLite folders exist only through their tabs).
 - Profiles, split views, easels, notes and other item kinds without a tab URL.
 - Cookies, passwords and history. Arc does not store them in this file.
 
@@ -54,7 +52,7 @@ import ArcLiteImport
 
 let sidebar = try ArcImporter.read(contentsOf: url)   // or ArcImporter.parse(data:)
 for space in sidebar.spaces {
-    space.title; space.emoji; space.colorHex; space.profile
+    space.title; space.emoji; space.colorHex; space.profile   // emoji is Arc's raw value
     space.pinned            // [ArcNode]: .tab(ArcTab) or .folder(ArcFolder)
     space.favorites         // favourites of this Space's profile
     space.unpinnedTabCount
