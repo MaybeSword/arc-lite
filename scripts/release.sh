@@ -12,7 +12,8 @@ APP=build/ArcLite.app
 VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Resources/Info.plist)
 ZIP=build/ArcLite-$VERSION.zip
 
-codesign --force --options runtime ${IDENTITY:+--timestamp} --sign "${IDENTITY:--}" "$APP"
+codesign --force --options runtime ${IDENTITY:+--timestamp} --entitlements Resources/ArcLite.entitlements \
+  --sign "${IDENTITY:--}" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
 if [ -z "$IDENTITY" ] || [ -z "$NOTARY_PROFILE" ]; then

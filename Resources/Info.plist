@@ -13,6 +13,12 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSHumanReadableCopyright</key><string>MIT License</string>
+  <key>NSCameraUsageDescription</key><string>A website you're on wants to use the camera.</string>
+  <key>NSMicrophoneUsageDescription</key><string>A website you're on wants to use the microphone.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>A website you're on wants to know your location.</string>
+  <key>NSLocationUsageDescription</key><string>A website you're on wants to know your location.</string>
   <key>CFBundleURLTypes</key>
   <array><dict>
     <key>CFBundleURLName</key><string>Web site URL</string>

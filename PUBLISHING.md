@@ -54,8 +54,10 @@ the hardened runtime, which is a quick way to check nothing breaks under it.
 
 ## Notes
 
-- No entitlements file is needed. ArcLite isn't sandboxed, and WebKit's helper processes come
-  with macOS, so the hardened runtime doesn't need JIT or library exceptions.
+- `Resources/ArcLite.entitlements` lets websites ask for the camera, microphone and location.
+  The hardened runtime blocks those otherwise, and video calls would silently fail. Nothing else is
+  needed: ArcLite isn't sandboxed, and WebKit's helper processes come with macOS, so there are no
+  JIT or library exceptions. The matching usage messages are in `Info.plist`.
 - If notarization fails, `xcrun notarytool log <submission-id> --keychain-profile arclite` says why.
 - If you rename the app, change `CFBundleIdentifier` in `Resources/Info.plist` too. A new bundle id
   starts with a fresh profile (cookies and saved tabs live under it).
