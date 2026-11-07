@@ -42,8 +42,20 @@ final class TabLifecycleTests: XCTestCase {
         XCTAssertEqual(L.action(for: t, now: now, policy: policy), .discard)
     }
 
-    func testPinnedNeverArchived() {
-        XCTAssertEqual(L.action(for: tab(idle: 13 * 3600) { $0.pinned = true }, now: now, policy: policy), .discard)
+    func testPinnedStaysLoadedByDefault() {
+        XCTAssertEqual(L.action(for: tab(idle: 16 * 60) { $0.pinned = true }, now: now, policy: policy), .none)
+        XCTAssertEqual(L.action(for: tab(idle: 13 * 3600) { $0.pinned = true }, now: now, policy: policy), .none,
+                       "pinned tabs are never archived and, by default, never suspended")
+        var p = policy; p.suspendPinned = true
+        XCTAssertEqual(L.action(for: tab(idle: 16 * 60) { $0.pinned = true }, now: now, policy: p), .freeze)
+        XCTAssertEqual(L.action(for: tab(idle: 13 * 3600) { $0.pinned = true }, now: now, policy: p), .discard)
+    }
+
+    func testPinnedSurvivesMemoryPressureUnlessAllowed() {
+        let pinned = tab(idle: 900) { $0.pinned = true }, other = tab(idle: 100)
+        XCTAssertEqual(L.pressureVictims([pinned, other], level: .critical, policy: policy), [other.id])
+        var p = policy; p.suspendPinned = true
+        XCTAssertEqual(L.pressureVictims([pinned, other], level: .critical, policy: p), [pinned.id, other.id])
     }
 
     func testMediaAndCaptureProtect() {
@@ -113,6 +125,7 @@ final class TabLifecycleTests: XCTestCase {
         XCTAssertEqual(p.discardAfter, 60 * 60)
         XCTAssertEqual(p.archiveAfter, 12 * 3600)
         XCTAssertEqual(p.pressureKeep, 2)
+        XCTAssertFalse(p.suspendPinned)
         XCTAssertTrue(Config.defaults.bool("tab-discard-on-memory-pressure"))
         XCTAssertEqual(Config.defaults.duration("tab-lifecycle-interval"), 30)
     }

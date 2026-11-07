@@ -218,10 +218,13 @@ enum Schema {
 
         // Tabs & memory
         OptionDef(key: "tab-freeze-timeout", kind: .duration, defaults: ["15m"],
-                  description: "Background tabs unused this long are frozen (media paused, timers throttled). 0 = never.",
+                  description: "Background tabs unused this long are paused: media stops and animations freeze. Saves CPU, not memory. 0 = never.",
                   category: "Tabs"),
         OptionDef(key: "tab-discard-timeout", kind: .duration, defaults: ["60m"],
-                  description: "Background tabs unused this long are unloaded from memory and reload when selected. 0 = never.",
+                  description: "Background tabs unused this long are suspended: unloaded from memory, then reloaded when you select them. Tabs playing sound or using the camera or microphone are never suspended. 0 = never.",
+                  category: "Tabs"),
+        OptionDef(key: "tab-suspend-pinned", kind: .bool, defaults: ["false"],
+                  description: "Pinned tabs can be paused and suspended like other tabs. Off keeps them loaded.",
                   category: "Tabs"),
         OptionDef(key: "tab-freeze-exclude", kind: .string, defaults: [],
                   description: "Domain never frozen or discarded (subdomains included).",

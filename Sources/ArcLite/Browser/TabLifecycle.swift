@@ -45,17 +45,20 @@ enum TabLifecycle {
         var exclude: [String] = []
         /// Background tabs kept loaded when memory pressure is a warning (most recently used first).
         var pressureKeep: Int = 0
+        /// Pinned tabs may be frozen and discarded too. Off by default: pinned tabs are the ones people
+        /// expect to be ready (mail, chat), and they come back to their pinned URL anyway.
+        var suspendPinned = false
 
         init(freezeAfter: TimeInterval = 0, discardAfter: TimeInterval = 0, archiveAfter: TimeInterval = 0,
-             exclude: [String] = [], pressureKeep: Int = 0) {
+             exclude: [String] = [], pressureKeep: Int = 0, suspendPinned: Bool = false) {
             self.freezeAfter = freezeAfter; self.discardAfter = discardAfter; self.archiveAfter = archiveAfter
-            self.exclude = exclude; self.pressureKeep = pressureKeep
+            self.exclude = exclude; self.pressureKeep = pressureKeep; self.suspendPinned = suspendPinned
         }
 
         init(config c: Config) {
             self.init(freezeAfter: c.duration("tab-freeze-timeout"), discardAfter: c.duration("tab-discard-timeout"),
                       archiveAfter: c.duration("tab-archive-timeout"), exclude: c.all("tab-freeze-exclude"),
-                      pressureKeep: c.int("tab-memory-pressure-keep"))
+                      pressureKeep: c.int("tab-memory-pressure-keep"), suspendPinned: c.bool("tab-suspend-pinned"))
         }
     }
 
@@ -83,10 +86,15 @@ enum TabLifecycle {
         if t.isActive || t.busy { return .none }
         let idle = now.timeIntervalSince(t.lastUsed)
         if p.archiveAfter > 0, !t.pinned, !t.isSpaceSelection, idle > p.archiveAfter { return .archive }
-        guard t.loaded, !isExcluded(host: t.host, domains: p.exclude) else { return .none }
+        guard canSuspend(t, policy: p) else { return .none }
         if p.discardAfter > 0, idle > p.discardAfter { return .discard }
         if p.freezeAfter > 0, idle > p.freezeAfter, !t.frozen { return .freeze }
         return .none
+    }
+
+    /// Loaded, not pinned (unless allowed), and not on the exclude list.
+    static func canSuspend(_ t: TabInfo, policy p: Policy) -> Bool {
+        t.loaded && (p.suspendPinned || !t.pinned) && !isExcluded(host: t.host, domains: p.exclude)
     }
 
     /// Actions for every tab that needs one, in input order.
@@ -101,7 +109,7 @@ enum TabLifecycle {
     /// Warning keeps the `pressureKeep` most recently used background tabs; critical keeps none.
     static func pressureVictims(_ tabs: [TabInfo], level: Pressure, policy p: Policy) -> [UUID] {
         let candidates = tabs
-            .filter { $0.loaded && !$0.isActive && !$0.busy && !isExcluded(host: $0.host, domains: p.exclude) }
+            .filter { !$0.isActive && !$0.busy && canSuspend($0, policy: p) }
             .sorted { $0.lastUsed < $1.lastUsed }
         let keep = level == .critical ? 0 : max(0, p.pressureKeep)
         return candidates.dropLast(min(keep, candidates.count)).map(\.id)
