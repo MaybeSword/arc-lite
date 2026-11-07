@@ -97,6 +97,14 @@ enum TabLifecycle {
         t.loaded && (p.suspendPinned || !t.pinned) && !isExcluded(host: t.host, domains: p.exclude)
     }
 
+    /// Time asleep doesn't count as idle: a tab you were reading before closing the lid shouldn't be
+    /// unloaded the moment the Mac wakes. Returns `date` moved forward by however much of the sleep
+    /// came after it.
+    static func excludingSleep(_ date: Date, sleptAt: Date, wokeAt: Date) -> Date {
+        guard wokeAt > sleptAt, date < wokeAt else { return date }
+        return date.addingTimeInterval(wokeAt.timeIntervalSince(max(date, sleptAt)))
+    }
+
     /// Actions for every tab that needs one, in input order.
     static func decide(_ tabs: [TabInfo], now: Date, policy: Policy) -> [(UUID, Action)] {
         tabs.compactMap { t in

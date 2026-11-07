@@ -119,6 +119,18 @@ final class TabLifecycleTests: XCTestCase {
         XCTAssertEqual(L.pressureVictims(tabs, level: .warning, policy: big), [])
     }
 
+    func testSleepDoesNotCountAsIdle() {
+        let slept = now.addingTimeInterval(-3600), woke = now
+        // Used 10 minutes before sleeping: after an hour asleep it's still 10 minutes idle.
+        let used = slept.addingTimeInterval(-600)
+        XCTAssertEqual(L.excludingSleep(used, sleptAt: slept, wokeAt: woke), now.addingTimeInterval(-600))
+        // Something that happened after waking is left alone.
+        let after = now.addingTimeInterval(5)
+        XCTAssertEqual(L.excludingSleep(after, sleptAt: slept, wokeAt: woke), after)
+        // A wake without a matching sleep changes nothing.
+        XCTAssertEqual(L.excludingSleep(used, sleptAt: woke, wokeAt: slept), used)
+    }
+
     func testPolicyFromConfigDefaults() {
         let p = L.Policy(config: .defaults)
         XCTAssertEqual(p.freezeAfter, 15 * 60)

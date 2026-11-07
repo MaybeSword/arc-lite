@@ -642,7 +642,32 @@ final class BrowserController: NSObject, NSWindowDelegate {
     // MARK: Freezing and discarding (RAM)
     // Decisions live in TabLifecycle (pure, unit tested); this section gathers state and applies them.
 
+    private var sleptAt: Date?
+    private var sleepObservers: [NSObjectProtocol] = []
+
+    private func watchSleep() {
+        let nc = NSWorkspace.shared.notificationCenter
+        sleepObservers = [
+            nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.sleptAt = Date()
+            },
+            nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, let slept = self.sleptAt else { return }
+                self.sleptAt = nil
+                let woke = Date()
+                for t in self.spaces.flatMap(\.allTabs) {
+                    t.lastActive = TabLifecycle.excludingSleep(t.lastActive, sleptAt: slept, wokeAt: woke)
+                    t.loadedAt = t.loadedAt.map { TabLifecycle.excludingSleep($0, sleptAt: slept, wokeAt: woke) }
+                }
+                Log.write("woke after \(Int(woke.timeIntervalSince(slept)))s asleep; tab timers paused for that time")
+                // Dynamic wallpapers move on while the Mac sleeps.
+                self.wallpaper.check()
+            },
+        ]
+    }
+
     private func startLifecycleTimer() {
+        if sleepObservers.isEmpty { watchSleep() }
         lifecycleTimer?.invalidate()
         let every = max(1, config.duration("tab-lifecycle-interval"))
         lifecycleTimer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in self?.lifecycleTick() }
