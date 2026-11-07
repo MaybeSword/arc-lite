@@ -189,7 +189,9 @@ final class BrowserWindow: NSObject {
 
     func setSidebar(shown: Bool) {
         sidebarShown = shown
-        UIStyle(config: config).animate { [self] in layoutViews() }
+        let style = UIStyle(config: config)
+        // The sidebar slides in and out; with Reduce motion it just appears.
+        if style.moves { style.animate { [self] in layoutViews() } } else { layoutViews() }
     }
 
     func showNotice(_ text: String) {
@@ -392,7 +394,7 @@ final class PeekView: NSView {
 
     func appear() {
         alphaValue = 0
-        shadowHost.layer?.transform = CATransform3DMakeTranslation(0, -16, 0)
+        if style.moves { shadowHost.layer?.transform = CATransform3DMakeTranslation(0, -16, 0) }
         style.animate { [self] in
             animator().alphaValue = 1
             shadowHost.layer?.transform = CATransform3DIdentity

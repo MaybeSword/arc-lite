@@ -113,7 +113,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         else { field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0) }
         if wasHidden {
             panel.alphaValue = 0
-            panel.layer?.transform = CATransform3DMakeTranslation(0, 10, 0)
+            if style.moves { panel.layer?.transform = CATransform3DMakeTranslation(0, 10, 0) }
             style.animate { [self] in
                 panel.animator().alphaValue = 1
                 panel.layer?.transform = CATransform3DIdentity

@@ -74,6 +74,9 @@ struct UIStyle {
     var panelRadius: CGFloat { liquid ? 26 * font.pointSize / 13 : 14 * font.pointSize / 13 }
 
     /// Runs `changes` animated with the configured duration (instantly when it is 0).
+    /// False when "Reduce motion" is on in System Settings. Things then fade in place instead of sliding.
+    var moves: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
     func animate(_ changes: @escaping () -> Void, completion: (() -> Void)? = nil) {
         guard animation > 0 else { changes(); completion?(); return }
         NSAnimationContext.runAnimationGroup({ ctx in

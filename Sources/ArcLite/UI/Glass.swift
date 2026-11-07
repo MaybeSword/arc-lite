@@ -202,7 +202,7 @@ final class NoticeView: NSView {
         icon.contentTintColor = warn ? .systemOrange : .secondaryLabelColor
         let wasHidden = isHidden
         isHidden = false
-        if wasHidden {
+        if wasHidden && style.moves {
             layer?.transform = CATransform3DMakeTranslation(0, -8, 0)
         }
         style.animate { [self] in
