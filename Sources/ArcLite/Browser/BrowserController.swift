@@ -293,7 +293,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         var out: [CommandBar.Item] = [
             .init(title: "Settings", subtitle: "Tab suspending and memory per Space", icon: "settings") { [weak self] in self?.showSettings() },
             .init(title: "Reload Config", subtitle: ConfigManager.configFile.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"), icon: "reload") { [weak self] in self?.perform("reload-config") },
-            .init(title: "Open Config", subtitle: "Edit in your text editor", icon: "document") { [weak self] in self?.perform("open-config") },
+            .init(title: "Open Config File", subtitle: "Edit in your text editor", icon: "document") { [weak self] in self?.perform("open-config") },
             .init(title: "Import from Arc", subtitle: "Spaces and pinned tabs", icon: "download") { [weak self] in self?.perform("import-arc") },
             .init(title: "Toggle Sidebar", subtitle: "", icon: "sidebar-left") { [weak self] in self?.perform("toggle-sidebar") },
             .init(title: "Show Log", subtitle: Log.url.lastPathComponent, icon: "log") { NSWorkspace.shared.open(Log.url) },

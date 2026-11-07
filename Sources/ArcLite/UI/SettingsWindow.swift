@@ -21,6 +21,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                          styleMask: [.titled, .closable], backing: .buffered, defer: true)
         w.title = "Settings"
         w.isReleasedWhenClosed = false
+        w.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        w.standardWindowButton(.zoomButton)?.isHidden = true
         super.init(window: w)
         w.delegate = self
         build()
