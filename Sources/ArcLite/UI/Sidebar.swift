@@ -45,10 +45,10 @@ final class SidebarView: NSView {
         glass.autoresizingMask = [.width, .height]
         addSubview(glass)
 
-        sidebarButton = ToolbarButton(symbol: "sidebar.left", label: "Toggle Sidebar", target: self, action: #selector(toggleSidebar))
-        backButton = ToolbarButton(symbol: "chevron.backward", label: "Back", target: self, action: #selector(goBack))
-        forwardButton = ToolbarButton(symbol: "chevron.forward", label: "Forward", target: self, action: #selector(goForward))
-        reloadButton = ToolbarButton(symbol: "arrow.clockwise", label: "Reload", target: self, action: #selector(reload))
+        sidebarButton = ToolbarButton(icon: "sidebar-left", label: "Toggle Sidebar", target: self, action: #selector(toggleSidebar))
+        backButton = ToolbarButton(icon: "back", label: "Back", target: self, action: #selector(goBack))
+        forwardButton = ToolbarButton(icon: "forward", label: "Forward", target: self, action: #selector(goForward))
+        reloadButton = ToolbarButton(icon: "reload", label: "Reload", target: self, action: #selector(reload))
         leftGroup = ToolbarGroup([sidebarButton])
         navGroup = ToolbarGroup([backButton, forwardButton, reloadButton])
 
@@ -147,14 +147,21 @@ final class SidebarView: NSView {
         glass.apply(config: c, theme: theme, spaceColor: spaceColor)
         addressBar.apply(style: style, theme: theme)
         let right = c.string("sidebar-position") == "right"
-        sidebarButton.image = NSImage(systemSymbolName: right ? "sidebar.right" : "sidebar.left", accessibilityDescription: "Toggle Sidebar")
+        sidebarButton.icon = right ? "sidebar-right" : "sidebar-left"
         leftGroup.apply(style: style, theme: theme)
         navGroup.apply(style: style, theme: theme)
         dropLine.layer?.backgroundColor = spaceColor.cgColor
 
-        spaceTitle.stringValue = "\(space.spec.emoji)  \(space.spec.name)"
-        spaceTitle.font = style.spaceTitleFont
-        spaceTitle.textColor = Contrast.ensure(spaceColor, on: theme.background, ratio: c.cgFloat("min-text-contrast"))
+        let titleColor = Contrast.ensure(spaceColor, on: theme.background, ratio: c.cgFloat("min-text-contrast"))
+        let titleFont = style.spaceTitleFont
+        let mark = NSTextAttachment()
+        let markSize = (titleFont.pointSize * 1.1).rounded()
+        mark.image = SpaceIcon.image(for: space.spec, size: markSize, color: titleColor)
+        mark.bounds = NSRect(x: 0, y: (titleFont.capHeight - markSize) / 2, width: markSize, height: markSize)
+        let title = NSMutableAttributedString(attachment: mark)
+        title.append(NSAttributedString(string: "  " + space.spec.name, attributes: [.font: titleFont, .foregroundColor: titleColor]))
+        spaceTitle.attributedStringValue = title
+        spaceTitle.setAccessibilityLabel(space.spec.name)
 
         // Rows, reused by tab and folder id.
         let alive = Set(space.allTabs.map(\.id))
@@ -193,7 +200,7 @@ final class SidebarView: NSView {
             addPinned(space.root, depth: 0, hidden: false)
             views.append(SeparatorRow(color: theme.foreground.withAlphaComponent(theme.dark ? 0.14 : 0.10), inset: style.sidebarPadding))
         }
-        let newTab = ActionRow(title: "New Tab", symbol: "plus", style: style, color: theme.secondaryForeground) { [weak browser] in
+        let newTab = ActionRow(title: "New Tab", icon: "plus", style: style, color: theme.secondaryForeground) { [weak browser] in
             browser?.perform("new-tab")
         }
         newTabRow = newTab
@@ -389,7 +396,7 @@ extension NSPasteboard.PasteboardType {
     static let sidebarItem = NSPasteboard.PasteboardType("dev.arclite.sidebar-item")
 }
 
-/// Space switcher button: the Space emoji in a circle filled with the Space color when active.
+/// Space switcher button: the Space icon in a circle filled with the Space color when active.
 /// A tab dropped on it moves to that Space.
 final class SpaceButton: NSButton {
     private unowned let host: BrowserWindow
@@ -405,7 +412,9 @@ final class SpaceButton: NSButton {
         self.color = color
         self.theme = theme
         super.init(frame: .zero)
-        title = space.spec.emoji
+        title = ""
+        image = SpaceIcon.image(for: space.spec, size: (style.font.pointSize + 3).rounded(), color: theme.foreground)
+        imagePosition = .imageOnly
         tag = index
         toolTip = "\(space.spec.name) (⌃\(index + 1))"
         target = self
@@ -565,7 +574,7 @@ final class TabRow: DraggableRow {
     let tab: Tab
     private let icon = NSImageView()
     private let label = NSTextField(labelWithString: "")
-    private let close = ToolbarButton(symbol: "xmark", label: "Close Tab", target: nil, action: #selector(closeTab))
+    private let close = ToolbarButton(icon: "close", label: "Close Tab", target: nil, action: #selector(closeTab))
     private var active = false
     private var theme: ResolvedTheme?
     private var accent: NSColor = .controlAccentColor
@@ -625,16 +634,16 @@ final class TabRow: DraggableRow {
                            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -((style.rowHeight - closeSize) / 2).rounded())]
         NSLayoutConstraint.activate(sizeConstraints)
 
-        icon.image = (style.favicons ? tab.favicon : nil) ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        icon.image = (style.favicons ? tab.favicon : nil) ?? Icon.image("globe", size: style.iconSize)
         icon.contentTintColor = theme.secondaryForeground
         label.stringValue = tab.displayTitle
         label.font = active ? style.font.withWeight(.medium) : style.font
         // Unloaded tabs are dimmed, like Safari's suspended tabs.
         label.textColor = tab.webView == nil && !active ? theme.secondaryForeground : theme.foreground
         close.apply(style: style, color: theme.secondaryForeground)
-        close.image = NSImage(systemSymbolName: tab.pinned ? "minus" : "xmark", accessibilityDescription: "Close")?
-            .withSymbolConfiguration(.init(pointSize: max(style.font.pointSize - 3, 8), weight: .bold))
         close.toolTip = tab.pinned ? "Unload (back to pinned URL)" : "Close Tab"
+        close.iconScale = 0.75
+        close.icon = tab.pinned ? "minus" : "close"
         close.layer?.cornerRadius = closeSize / 2
         toolTip = tab.url?.absoluteString
         updateBackground(animated: false)
@@ -707,8 +716,9 @@ final class TabRow: DraggableRow {
         let move = NSMenuItem(title: "Move to Space", action: nil, keyEquivalent: "")
         let sub = NSMenu()
         for (i, s) in browser.spaces.enumerated() where i != host.spaceIndex {
-            let it = sub.addItem(withTitle: "\(s.spec.emoji) \(s.spec.name)", action: #selector(moveTo(_:)), keyEquivalent: "")
+            let it = sub.addItem(withTitle: s.spec.name, action: #selector(moveTo(_:)), keyEquivalent: "")
             it.tag = i; it.target = self
+            it.image = SpaceIcon.image(for: s.spec, size: 14, color: .labelColor)
         }
         move.submenu = sub
         m.addItem(move)
@@ -788,11 +798,9 @@ final class FolderRow: DraggableRow, NSTextFieldDelegate {
         let inset = ((style.rowHeight - style.iconSize) / 2).rounded()
         indent.constant = inset + 2 + CGFloat(min(depth, 4)) * (style.iconSize + 4)
         let open = !folder.collapsed
-        chevron.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: max(style.font.pointSize - 4, 8), weight: .bold))
+        chevron.image = Icon.image(open ? "chevron-down" : "chevron-right", size: max(style.font.pointSize - 1, 10))
         chevron.contentTintColor = theme.secondaryForeground
-        icon.image = NSImage(systemSymbolName: open ? "folder" : "folder.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: style.font.pointSize, weight: .medium))
+        icon.image = Icon.image(open ? "folder-open" : "folder", size: style.iconSize)
         icon.contentTintColor = theme.secondaryForeground
         trail.constant = -inset - 2
         label.font = style.font
@@ -889,7 +897,7 @@ final class ActionRow: NSView {
         didSet { style.animate { [self] in layer?.backgroundColor = hovering ? color.withAlphaComponent(0.10).cgColor : nil } }
     }
 
-    init(title: String, symbol: String, style: UIStyle, color: NSColor, action: @escaping () -> Void) {
+    init(title: String, icon iconName: String, style: UIStyle, color: NSColor, action: @escaping () -> Void) {
         self.action = action
         self.color = color
         self.style = style
@@ -898,8 +906,7 @@ final class ActionRow: NSView {
         layer?.cornerRadius = style.rowRadius
         layer?.cornerCurve = .continuous
         heightAnchor.constraint(equalToConstant: style.rowHeight).isActive = true
-        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: style.font.pointSize, weight: .medium)) ?? NSImage())
+        let icon = NSImageView(image: Icon.image(iconName, size: style.iconSize))
         icon.contentTintColor = color
         let l = NSTextField(labelWithString: title)
         l.font = style.font; l.textColor = color

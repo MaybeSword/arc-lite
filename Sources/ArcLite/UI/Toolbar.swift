@@ -1,15 +1,18 @@
 import AppKit
 
-/// A borderless SF Symbol button with a rounded hover highlight, like macOS 26 toolbar items.
+/// A borderless icon button with a rounded hover highlight, like macOS 26 toolbar items.
 final class ToolbarButton: NSButton {
     private var hovering = false { didSet { updateHighlight() } }
     private var pressed = false { didSet { updateHighlight() } }
     var highlightColor: NSColor = .labelColor
     var style = UIStyle.current
 
-    init(symbol: String, label: String, target: AnyObject?, action: Selector) {
+    var icon: String { didSet { updateImage() } }
+
+    init(icon: String, label: String, target: AnyObject?, action: Selector) {
+        self.icon = icon
         super.init(frame: .zero)
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        image = Icon.image(icon, label: label)
         toolTip = label
         self.target = target
         self.action = action
@@ -27,12 +30,18 @@ final class ToolbarButton: NSButton {
 
     func apply(style: UIStyle, color: NSColor) {
         self.style = style
-        let cfg = NSImage.SymbolConfiguration(pointSize: style.font.pointSize + 1, weight: .medium)
-        image = image?.withSymbolConfiguration(cfg)
+        updateImage()
         contentTintColor = color
         highlightColor = color
         layer?.cornerRadius = style.controlHeight / 2
         updateHighlight()
+    }
+
+    /// Icon size for toolbar buttons; `iconScale` shrinks it for small controls like a row's close button.
+    var iconScale: CGFloat = 1 { didSet { updateImage() } }
+
+    private func updateImage() {
+        image = Icon.image(icon, size: ((style.font.pointSize + 4) * iconScale).rounded(), label: toolTip)
     }
 
     override var isEnabled: Bool { didSet { alphaValue = isEnabled ? 1 : 0.35 } }

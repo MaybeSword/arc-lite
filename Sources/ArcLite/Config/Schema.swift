@@ -283,9 +283,9 @@ enum Schema {
                   category: "Privacy"),
 
         // Spaces
-        OptionDef(key: "space", kind: .custom("Name,color|auto,emoji", validateSpace),
-                  defaults: ["Personal,auto,🏠", "Work,auto,💼"],
-                  description: "A Space. color auto takes a wallpaper accent. Any space line replaces the default Spaces.",
+        OptionDef(key: "space", kind: .custom("Name,color|auto,icon", validateSpace),
+                  defaults: ["Personal,auto,house", "Work,auto,briefcase"],
+                  description: "A Space. color auto takes a wallpaper accent. icon is one of \(SpaceIcon.names.joined(separator: ", ")), or a letter. Any space line replaces the default Spaces.",
                   category: "Spaces", repeatable: true),
         OptionDef(key: "space-separate-cookies", kind: .bool, defaults: ["true"],
                   description: "Each Space keeps its own cookies, logins and storage.",
@@ -350,9 +350,9 @@ enum Schema {
 
     static func validateSpace(_ v: String) -> String? {
         let p = v.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-        guard !p[0].isEmpty else { return "space needs a name: Name,color,emoji" }
+        guard !p[0].isEmpty else { return "space needs a name: Name,color,icon" }
         if p.count > 1, !p[1].isEmpty, p[1] != "auto", ConfigValue.rgba(p[1]) == nil { return "space color \"\(p[1])\" is not auto or #rrggbb" }
-        if p.count > 3 { return "space takes Name,color,emoji" }
+        if p.count > 3 { return "space takes Name,color,icon" }
         return nil
     }
 

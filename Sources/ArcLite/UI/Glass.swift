@@ -162,7 +162,7 @@ final class NoticeView: NSView {
         addSubview(surface)
         label.lineBreakMode = .byTruncatingMiddle
         label.textColor = .labelColor
-        icon.image = NSImage(systemSymbolName: "info.circle.fill", accessibilityDescription: nil)
+        icon.image = Icon.image("info")
         icon.contentTintColor = .secondaryLabelColor
         for v in [icon, label] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; surface.content.addSubview(v) }
         NSLayoutConstraint.activate([
@@ -198,7 +198,7 @@ final class NoticeView: NSView {
         let lower = text.lowercased()
         let warn = lower.contains("error") || lower.contains("fail") || lower.contains("unknown")
             || text.range(of: #":\d+: "#, options: .regularExpression) != nil
-        icon.image = NSImage(systemSymbolName: warn ? "exclamationmark.triangle.fill" : "info.circle.fill", accessibilityDescription: nil)
+        icon.image = Icon.image(warn ? "warning" : "info")
         icon.contentTintColor = warn ? .systemOrange : .secondaryLabelColor
         let wasHidden = isHidden
         isHidden = false

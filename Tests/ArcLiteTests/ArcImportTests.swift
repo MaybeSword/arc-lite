@@ -29,10 +29,10 @@ final class ArcImportTests: XCTestCase {
         let sp = try ArcImport.read(fixture("normal"))
         XCTAssertEqual(sp.map(\.spec.name), ["Personal", "Work"])
         XCTAssertEqual(sp[0].spec.colorHex, "#FF8000")
-        XCTAssertEqual(sp[0].spec.emoji, "🏠")
+        XCTAssertEqual(sp[0].spec.icon, "house", "Arc emoji map to the icon set")
         XCTAssertNotNil(sp[0].spec.color, "Arc color must parse as an ArcLite color")
         XCTAssertNil(sp[1].spec.colorHex, "no Arc color means auto")
-        XCTAssertEqual(sp[1].spec.emoji, "💼")
+        XCTAssertEqual(sp[1].spec.icon, "briefcase")
         XCTAssertEqual(sp[0].pinned, [
             .tab(.init(title: "Docs", url: u("https://example.com/docs"))),
             .folder("Folder A", [.tab(.init(title: "Saved A1", url: u("https://example.com/a1"))),
@@ -76,9 +76,25 @@ final class ArcImportTests: XCTestCase {
         XCTAssertEqual(root.folders.count, 2, "a second import adds no folders")
     }
 
-    func testEmojiFallsBackToFirstLetter() {
+    func testMissingEmojiFallsBackToFirstLetter() {
         let s = ArcSidebar(formatVersion: 1, spaces: [ArcSpace(id: "a", title: "Reading")])
-        XCTAssertEqual(ArcImport.spaces(from: s)[0].spec.emoji, "R")
+        XCTAssertEqual(ArcImport.spaces(from: s)[0].spec.icon, "R")
+    }
+
+    func testSpaceIconResolution() {
+        XCTAssertEqual(SpaceIcon.resolve("Flask", name: "Lab"), "flask", "icon names are case-insensitive")
+        XCTAssertEqual(SpaceIcon.resolve("\u{2764}\u{FE0F}", name: "Love"), "heart", "variation selector ignored")
+        XCTAssertEqual(SpaceIcon.resolve("\u{1F984}", name: "unicorns"), "U", "unknown emoji become the first letter")
+        XCTAssertEqual(SpaceIcon.resolve("z", name: "Work"), "Z")
+        XCTAssertEqual(SpaceIcon.resolve("", name: "work"), "W")
+    }
+
+    func testSavedSpaceKeepsOldKey() throws {
+        let old = #"{"name":"Lab","colorHex":null,"emoji":"\ud83d\udd2c"}"#
+        let spec = try JSONDecoder().decode(SpaceSpec.self, from: Data(old.utf8))
+        XCTAssertEqual(spec.icon, "flask")
+        let again = String(data: try JSONEncoder().encode(spec), encoding: .utf8)!
+        XCTAssertTrue(again.contains(#""emoji":"flask""#), again)
     }
 
     func testDuplicateSpaceTitlesStaySeparate() {

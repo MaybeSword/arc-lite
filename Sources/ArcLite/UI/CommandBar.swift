@@ -5,7 +5,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     struct Item {
         let title: String
         let subtitle: String
-        let symbol: String
+        let icon: String
         let run: () -> Void
     }
 
@@ -49,7 +49,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         field.delegate = self
         field.cell?.isScrollable = true
         field.cell?.wraps = false
-        searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        searchIcon.image = Icon.image("search")
         searchIcon.contentTintColor = .secondaryLabelColor
         divider.wantsLayer = true
         results.orientation = .vertical
@@ -139,8 +139,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         appearance = NSAppearance(named: theme.dark ? .darkAqua : .aqua)
         field.font = .systemFont(ofSize: (style.font.pointSize * 1.7).rounded(), weight: .regular)
         field.textColor = .labelColor
-        searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: (style.font.pointSize * 1.45).rounded(), weight: .medium))
+        searchIcon.image = Icon.image("search", size: (style.font.pointSize * 1.45).rounded() + 3)
         divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
     }
 
@@ -172,7 +171,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         let newTab = newTabMode
         if findMode {
             if !q.isEmpty {
-                out.append(Item(title: "Find “\(q)” in page", subtitle: "Enter again for the next match", symbol: "text.magnifyingglass") { [weak self, weak browser] in
+                out.append(Item(title: "Find “\(q)” in page", subtitle: "Enter again for the next match", icon: "find") { [weak self, weak browser] in
                     self?.lastFind = q
                     browser?.find(q)
                 })
@@ -189,7 +188,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             out = archiveOnly ? archiveItems(rest, limit: style.commandBarMaxResults)
                 : historyItems(rest, limit: style.commandBarMaxResults, newTab: newTab, skipOpen: false)
             if out.isEmpty {
-                out.append(Item(title: archiveOnly ? "Nothing in the archive matches" : "No history matches", subtitle: "", symbol: "questionmark.circle") {})
+                out.append(Item(title: archiveOnly ? "Nothing in the archive matches" : "No history matches", subtitle: "", icon: "help") {})
             }
             items = out
             selected = 0
@@ -203,14 +202,14 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         if !q.isEmpty {
             let (url, isSearch) = browser.resolveInput(q)
             out.append(Item(title: isSearch ? "Search for “\(q)”" : "Open \(url?.absoluteString ?? q)",
-                            subtitle: isSearch ? (url?.host ?? "") : "", symbol: isSearch ? "magnifyingglass" : "globe") { [weak browser] in
+                            subtitle: isSearch ? (url?.host ?? "") : "", icon: isSearch ? "search" : "globe") { [weak browser] in
                 browser?.navigate(q, newTab: newTab)
             })
         }
         // Open tabs across all Spaces.
         for (si, space) in browser.spaces.enumerated() {
             for tab in space.allTabs where !lq.isEmpty && (tab.displayTitle.lowercased().contains(lq) || (tab.url?.absoluteString.lowercased().contains(lq) ?? false)) {
-                out.append(Item(title: tab.displayTitle, subtitle: "Switch to Tab · \(space.spec.emoji) \(space.spec.name)", symbol: "square.on.square") { [weak browser] in
+                out.append(Item(title: tab.displayTitle, subtitle: "Switch to tab in \(space.spec.name)", icon: "tabs") { [weak browser] in
                     browser?.switchSpace(to: si); browser?.select(tab)
                 })
             }
@@ -244,10 +243,6 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         return f
     }()
 
-    private func spaceLabel(_ name: String) -> String {
-        browser.spaces.first { $0.spec.name == name }.map { "\($0.spec.emoji) \(name)" } ?? name
-    }
-
     /// History rows. `skipOpen` leaves out pages already open as tabs (they show as Switch to Tab).
     private func historyItems(_ q: String, limit: Int, newTab: Bool, skipOpen: Bool) -> [Item] {
         guard limit > 0 else { return [] }
@@ -256,8 +251,8 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         var seen = Set<String>()
         return found.filter { !open.contains($0.url) && seen.insert($0.url).inserted }.prefix(limit).map { e in
             Item(title: e.title.isEmpty ? e.url : e.title,
-                 subtitle: "History · \(spaceLabel(e.space)) · \(Self.ago.localizedString(for: e.lastVisit, relativeTo: Date()))",
-                 symbol: "clock") { [weak browser] in browser?.navigate(e.url, newTab: newTab) }
+                 subtitle: "History · \(e.space) · \(Self.ago.localizedString(for: e.lastVisit, relativeTo: Date()))",
+                 icon: "clock") { [weak browser] in browser?.navigate(e.url, newTab: newTab) }
         }
     }
 
@@ -266,8 +261,8 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         guard limit > 0 else { return [] }
         return browser.archive.search(q, limit: limit).map { a in
             Item(title: a.title.isEmpty ? a.url : a.title,
-                 subtitle: "\(a.auto ? "Archived" : "Closed") · \(spaceLabel(a.space)) · \(Self.ago.localizedString(for: a.closedAt, relativeTo: Date()))",
-                 symbol: "archivebox") { [weak browser] in browser?.reopen(a) }
+                 subtitle: "\(a.auto ? "Archived" : "Closed") · \(a.space) · \(Self.ago.localizedString(for: a.closedAt, relativeTo: Date()))",
+                 icon: "archive") { [weak browser] in browser?.reopen(a) }
         }
     }
 
@@ -297,8 +292,7 @@ private final class CommandRow: NSView {
         layer?.backgroundColor = selected ? accent.cgColor : nil
         heightAnchor.constraint(equalToConstant: height).isActive = true
         let size = style.font.pointSize
-        let icon = NSImageView(image: NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: size + 3, weight: .regular)) ?? NSImage())
+        let icon = NSImageView(image: Icon.image(item.icon, size: size + 5))
         icon.contentTintColor = selected ? onAccent : .secondaryLabelColor
         let t = NSTextField(labelWithString: item.title)
         t.font = .systemFont(ofSize: size + 1, weight: .regular)

@@ -30,7 +30,7 @@ final class ArcImporterTests: XCTestCase {
 
         let p = s.spaces[0]
         XCTAssertEqual(p.title, "Personal")
-        XCTAssertEqual(p.emoji, "🏠")
+        XCTAssertEqual(p.emoji, "\u{1F3E0}")
         XCTAssertEqual(p.colorHex, "#FF8000")
         XCTAssertEqual(p.profile, "default")
         XCTAssertEqual(p.pinnedTabCount, 4)
@@ -48,7 +48,7 @@ final class ArcImporterTests: XCTestCase {
 
         let w = s.spaces[1]
         XCTAssertEqual(w.title, "Work")
-        XCTAssertEqual(w.emoji, "💼", "integer emoji code point")
+        XCTAssertEqual(w.emoji, "\u{1F4BC}", "integer emoji code point")
         XCTAssertNil(w.colorHex)
         XCTAssertEqual(w.profile, "custom:Profile 1")
         XCTAssertEqual(w.pinnedTabCount, 1)

@@ -101,7 +101,7 @@ final class UserCSSTests: XCTestCase {
         "nul:\u{0}:end",
         "sep:\u{2028}:\u{2029}:end",
         "ctrl:\u{1}\u{1f}\u{7f}\u{85}:end",
-        "unicode: é 漢字 🎨 \u{1F468}\u{200D}\u{1F469}",
+        "unicode: é 漢字 \u{1F3A8} \u{1F468}\u{200D}\u{1F469}",
         "${template} `backtick` \\u0041 \\x41",
         "*/ */ /* end comment",
     ]

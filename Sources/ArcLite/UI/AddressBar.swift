@@ -93,13 +93,12 @@ final class AddressBar: NSView, NSTextFieldDelegate {
 
     private func updateIcon() {
         let name: String
-        if isEditing || url == nil { name = "magnifyingglass" }
-        else if url?.scheme == "https" { name = "lock.fill" }
-        else if url?.isFileURL == true { name = "doc" }
-        else { name = "exclamationmark.lock" }
-        icon.image = NSImage(systemSymbolName: name, accessibilityDescription: name == "lock.fill" ? "Secure connection" : nil)?
-            .withSymbolConfiguration(.init(pointSize: style.font.pointSize - 2, weight: .semibold))
-        icon.toolTip = name == "lock.fill" ? "Secure connection" : name == "exclamationmark.lock" ? "Not secure" : nil
+        if isEditing || url == nil { name = "search" }
+        else if url?.scheme == "https" { name = "lock" }
+        else if url?.isFileURL == true { name = "document" }
+        else { name = "lock-open" }
+        icon.image = Icon.image(name, size: style.font.pointSize, label: name == "lock" ? "Secure connection" : nil)
+        icon.toolTip = name == "lock" ? "Secure connection" : name == "lock-open" ? "Not secure" : nil
     }
 
     /// Shows `url` when not editing: the host only (like Safari) unless address-bar-full-url is on.

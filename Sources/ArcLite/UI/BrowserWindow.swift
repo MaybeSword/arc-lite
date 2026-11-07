@@ -270,7 +270,7 @@ final class ElsewhereView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        icon.image = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: nil)
+        icon.image = Icon.image("new-window", size: 40)
         icon.contentTintColor = .tertiaryLabelColor
         title.textColor = .labelColor
         title.lineBreakMode = .byTruncatingTail
@@ -344,9 +344,9 @@ final class PeekView: NSView {
         shadowHost.addSubview(card)
         card.addSubview(webView)
 
-        let close = ToolbarButton(symbol: "xmark", label: "Close Peek (Esc)", target: nil, action: #selector(closeClicked))
+        let close = ToolbarButton(icon: "close", label: "Close Peek (Esc)", target: nil, action: #selector(closeClicked))
         close.target = self
-        let expand = ToolbarButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Open as Tab", target: nil, action: #selector(expandClicked))
+        let expand = ToolbarButton(icon: "expand", label: "Open as Tab", target: nil, action: #selector(expandClicked))
         expand.target = self
         host.lineBreakMode = .byTruncatingMiddle
         host.textColor = .secondaryLabelColor

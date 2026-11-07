@@ -2,6 +2,7 @@
 # Builds ArcLite.app (release) into ./build and regenerates docs/config.md from the schema.
 set -e
 cd "$(dirname "$0")/.."
+scripts/gen-icons.sh
 swift build -c release
 BIN=.build/release/ArcLite
 APP=build/ArcLite.app

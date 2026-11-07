@@ -60,7 +60,7 @@ final class ConfigTests: XCTestCase {
     }
 
     func testRepeatableReplaceAndAppend() {
-        let (c, _) = load("space = A,#ff0000,🅰️\nspace = B,auto,🅱️\nkeybind = cmd+j=new-tab\n")
+        let (c, _) = load("space = A,#ff0000,\u{1F170}\u{FE0F}\nspace = B,auto,\u{1F171}\u{FE0F}\nkeybind = cmd+j=new-tab\n")
         XCTAssertEqual(c.all("space").count, 2)
         XCTAssertEqual(c.all("keybind").count, Schema.byKey["keybind"]!.defaults.count + 1)
         let (cleared, _) = load("keybind = clear\nkeybind = cmd+j=new-tab\n")
@@ -75,9 +75,9 @@ final class ConfigTests: XCTestCase {
     }
 
     func testInvalidRepeatableEntryDroppedOthersKept() {
-        let (c, d) = load("keybind = cmd+j=frobnicate\nspace = ,#zz\nspace = Ok,auto,✅\n")
+        let (c, d) = load("keybind = cmd+j=frobnicate\nspace = ,#zz\nspace = Ok,auto,\u{2705}\n")
         XCTAssertEqual(d.count, 2)
-        XCTAssertEqual(c.all("space"), ["Ok,auto,✅"])
+        XCTAssertEqual(c.all("space"), ["Ok,auto,\u{2705}"])
     }
 
     func testIncludesRelativeOptionalAndCycles() {

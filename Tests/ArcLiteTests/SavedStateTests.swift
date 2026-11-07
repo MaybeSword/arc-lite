@@ -100,7 +100,7 @@ final class SavedStateTests: XCTestCase {
         ConfigManager.overridePath = dir.appendingPathComponent("config")
         let a = SpaceSpec.sharedStoreID
         XCTAssertNotNil(a)
-        XCTAssertNotEqual(a, SpaceSpec(name: "Personal", colorHex: nil, emoji: "P").dataStoreID)
+        XCTAssertNotEqual(a, SpaceSpec(name: "Personal", colorHex: nil, icon: "P").dataStoreID)
         ConfigManager.overridePath = dir.appendingPathComponent("other/config")
         XCTAssertNotEqual(a, SpaceSpec.sharedStoreID)
     }

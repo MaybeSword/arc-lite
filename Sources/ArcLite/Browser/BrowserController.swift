@@ -172,7 +172,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         // Names are the identity of a Space (state, data store), so a repeated name is ignored.
         for spec in config.all("space").map(SpaceSpec.parse) where !specs.contains(where: { $0.name == spec.name }) { specs.append(spec) }
         for extra in state.extraSpaces where !specs.contains(where: { $0.name == extra.name }) { specs.append(extra) }
-        if specs.isEmpty { specs = [SpaceSpec(name: "Personal", colorHex: nil, emoji: "🏠")] }
+        if specs.isEmpty { specs = [SpaceSpec(name: "Personal", colorHex: nil, icon: "house")] }
         let initial = spaces.isEmpty
         // Record the current tabs first, so a Space removed from the config (or renamed while typing)
         // gets its tabs back when it reappears instead of being saved over as empty.
@@ -283,42 +283,42 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     func commands() -> [CommandBar.Item] {
         var out: [CommandBar.Item] = [
-            .init(title: "Reload Config", subtitle: ConfigManager.configFile.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"), symbol: "arrow.clockwise.circle") { [weak self] in self?.perform("reload-config") },
-            .init(title: "Open Config", subtitle: "Edit in your text editor", symbol: "doc.text") { [weak self] in self?.perform("open-config") },
-            .init(title: "Import from Arc", subtitle: "Spaces and pinned tabs", symbol: "square.and.arrow.down") { [weak self] in self?.perform("import-arc") },
-            .init(title: "Toggle Sidebar", subtitle: "", symbol: "sidebar.left") { [weak self] in self?.perform("toggle-sidebar") },
-            .init(title: "Show Log", subtitle: Log.url.lastPathComponent, symbol: "list.bullet.rectangle") { NSWorkspace.shared.open(Log.url) },
-            .init(title: "Search History", subtitle: "Pages you visited", symbol: "clock") { [weak self] in
+            .init(title: "Reload Config", subtitle: ConfigManager.configFile.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"), icon: "reload") { [weak self] in self?.perform("reload-config") },
+            .init(title: "Open Config", subtitle: "Edit in your text editor", icon: "document") { [weak self] in self?.perform("open-config") },
+            .init(title: "Import from Arc", subtitle: "Spaces and pinned tabs", icon: "download") { [weak self] in self?.perform("import-arc") },
+            .init(title: "Toggle Sidebar", subtitle: "", icon: "sidebar-left") { [weak self] in self?.perform("toggle-sidebar") },
+            .init(title: "Show Log", subtitle: Log.url.lastPathComponent, icon: "log") { NSWorkspace.shared.open(Log.url) },
+            .init(title: "Search History", subtitle: "Pages you visited", icon: "clock") { [weak self] in
                 self?.commandBar.show(newTab: true, text: "history: ", selectAll: false)
             },
-            .init(title: "Search Archive", subtitle: "Closed and archived tabs", symbol: "archivebox") { [weak self] in
+            .init(title: "Search Archive", subtitle: "Closed and archived tabs", icon: "archive") { [weak self] in
                 self?.commandBar.show(newTab: true, text: "archive: ", selectAll: false)
             },
-            .init(title: "Clear History", subtitle: "\(history.entries.count) page(s)", symbol: "trash") { [weak self] in
+            .init(title: "Clear History", subtitle: "\(history.entries.count) page(s)", icon: "trash") { [weak self] in
                 self?.history.clear(); self?.showNotice("History cleared")
             },
-            .init(title: "Clear Archive", subtitle: "\(archive.tabs.count) tab(s)", symbol: "trash") { [weak self] in
+            .init(title: "Clear Archive", subtitle: "\(archive.tabs.count) tab(s)", icon: "trash") { [weak self] in
                 self?.archive.clear(); self?.showNotice("Archive cleared")
             },
             .init(title: config.bool("content-blocking") ? "Turn Content Blocking Off" : "Turn Content Blocking On",
-                  subtitle: "Until the config is reloaded", symbol: "shield.lefthalf.filled") { [weak self] in
+                  subtitle: "Until the config is reloaded", icon: "shield") { [weak self] in
                 guard let self else { return }
                 let on = !self.config.bool("content-blocking")
                 ConfigManager.shared.overrideForSession("content-blocking", on ? "true" : "false")
                 self.showNotice(on ? "Content blocking on (reload pages to apply)" : "Content blocking off (reload pages to apply)")
             },
-            .init(title: "New Folder", subtitle: "In the pinned section", symbol: "folder.badge.plus") { [weak self] in
+            .init(title: "New Folder", subtitle: "In the pinned section", icon: "folder-plus") { [weak self] in
                 guard let self else { return }
                 self.newFolder(in: self.activeSpace)
             },
         ]
         if let t = activeTab {
-            out.append(.init(title: t.pinned ? "Unpin Tab" : "Pin Tab", subtitle: "", symbol: "pin") { [weak self] in self?.togglePin(t) })
-            out.append(.init(title: "Copy URL", subtitle: "", symbol: "link") { [weak self] in self?.perform("copy-url") })
-            out.append(.init(title: "Close Tab", subtitle: "", symbol: "xmark") { [weak self] in self?.close(t) })
+            out.append(.init(title: t.pinned ? "Unpin Tab" : "Pin Tab", subtitle: "", icon: "pin") { [weak self] in self?.togglePin(t) })
+            out.append(.init(title: "Copy URL", subtitle: "", icon: "link") { [weak self] in self?.perform("copy-url") })
+            out.append(.init(title: "Close Tab", subtitle: "", icon: "close") { [weak self] in self?.close(t) })
         }
         for (i, s) in spaces.enumerated() where i != activeSpaceIndex {
-            out.append(.init(title: "Switch to \(s.spec.name)", subtitle: s.spec.emoji, symbol: "rectangle.stack") { [weak self] in self?.switchSpace(to: i) })
+            out.append(.init(title: "Switch to \(s.spec.name)", subtitle: "", icon: SpaceIcon.isIcon(s.spec.icon) ? s.spec.icon : "spaces") { [weak self] in self?.switchSpace(to: i) })
         }
         return out
     }

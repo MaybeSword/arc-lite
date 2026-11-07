@@ -36,7 +36,7 @@ enum ArcImport {
             var name = sp.title, n = 2
             while used.contains(name) { name = "\(sp.title) \(n)"; n += 1 }
             used.insert(name)
-            return ImportedSpace(spec: SpaceSpec(name: name, colorHex: sp.colorHex, emoji: sp.emoji ?? String(sp.title.prefix(1))),
+            return ImportedSpace(spec: SpaceSpec(name: name, colorHex: sp.colorHex, icon: sp.emoji ?? ""),
                                  pinned: sp.pinned.map(node))
         }
     }

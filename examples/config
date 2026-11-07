@@ -19,9 +19,9 @@ sidebar-position = left
 sidebar-auto-hide = false
 
 # ── Spaces (each gets its own cookies) ──
-space = Personal,auto,🏠
-space = Work,#5e81ac,💼
-space = Research,auto,🔬
+space = Personal,auto,house
+space = Work,#5e81ac,briefcase
+space = Research,auto,flask
 
 # ── Search ──
 search-engine = https://duckduckgo.com/?q={query}

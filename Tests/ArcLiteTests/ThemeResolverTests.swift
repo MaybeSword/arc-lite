@@ -115,8 +115,8 @@ final class ThemeResolverTests: XCTestCase {
 
     func testSpaceColorBeatsEverything() {
         writeTheme("t", "accent-color = #112233\n")
-        let spaces = [SpaceSpec(name: "A", colorHex: "#00C0C0", emoji: "a"), SpaceSpec(name: "B", colorHex: nil, emoji: "b"),
-                      SpaceSpec(name: "C", colorHex: nil, emoji: "c")]
+        let spaces = [SpaceSpec(name: "A", colorHex: "#00C0C0", icon: "a"), SpaceSpec(name: "B", colorHex: nil, icon: "b"),
+                      SpaceSpec(name: "C", colorHex: nil, icon: "c")]
         for cfg in [config(["theme": "wallpaper", "accent-color": "#AA0055"]), config(["theme": "t"])] {
             let t = ThemeResolver.resolve(config: cfg, palette: palette, spaces: spaces, systemDark: false)
             same(t.spaceColor(0), Contrast.ensure(rgb(0x00C0C0), on: t.background, ratio: 3))

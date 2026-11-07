@@ -7,14 +7,29 @@ struct SpaceSpec: Codable, Equatable {
     var name: String
     /// nil = auto (wallpaper accent).
     var colorHex: String?
-    var emoji: String
+    /// A name from the icon set, or a single letter.
+    var icon: String
+
+    // Saved as "emoji", the name this field had before Spaces used the icon set.
+    private enum CodingKeys: String, CodingKey { case name, colorHex, icon = "emoji" }
+
+    init(name: String, colorHex: String?, icon: String) {
+        self.name = name; self.colorHex = colorHex; self.icon = SpaceIcon.resolve(icon, name: name)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let name = try c.decode(String.self, forKey: .name)
+        self.init(name: name, colorHex: try c.decodeIfPresent(String.self, forKey: .colorHex),
+                  icon: try c.decodeIfPresent(String.self, forKey: .icon) ?? "")
+    }
 
     var color: NSColor? { colorHex.flatMap(ConfigValue.color) }
 
     static func parse(_ v: String) -> SpaceSpec {
         let p = v.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
         let c = p.count > 1 && p[1] != "auto" && !p[1].isEmpty ? p[1] : nil
-        return SpaceSpec(name: p[0], colorHex: c, emoji: p.count > 2 && !p[2].isEmpty ? p[2] : String(p[0].prefix(1)))
+        return SpaceSpec(name: p[0], colorHex: c, icon: p.count > 2 ? p[2] : "")
     }
 
     /// A stable UUID per Space name: the identity of its separate website data store.

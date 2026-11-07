@@ -9,7 +9,7 @@ final class PinnedTreeTests: XCTestCase {
 
     /// Space with pinned [a, F[b, G[c]], d] and Today [x, y] (shown newest first: y, x).
     private func sample() -> (Space, [String: Tab], Folder, Folder) {
-        let s = Space(spec: SpaceSpec(name: "S", colorHex: nil, emoji: "S"))
+        let s = Space(spec: SpaceSpec(name: "S", colorHex: nil, icon: "S"))
         var t: [String: Tab] = [:]
         for n in ["a", "b", "c", "d"] { t[n] = tab(n, pinned: true) }
         for n in ["x", "y"] { t[n] = tab(n) }
