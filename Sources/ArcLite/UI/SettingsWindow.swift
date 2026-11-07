@@ -28,7 +28,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         build()
         refreshControls()
         ConfigManager.shared.observe { [weak self] _, changed in
-            if changed.contains("tab-discard-timeout") || changed.contains("tab-suspend-pinned") { self?.refreshControls() }
+            if changed.contains("tab-discard-timeout") || changed.contains("tab-discard-pinned") { self?.refreshControls() }
         }
     }
 
@@ -104,7 +104,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             suspendPopup.lastItem?.representedObject = value
             if (ConfigValue.duration(value) ?? -1) == current { suspendPopup.select(suspendPopup.lastItem) }
         }
-        pinnedCheck.state = c.bool("tab-suspend-pinned") ? .on : .off
+        pinnedCheck.state = c.bool("tab-discard-pinned") ? .on : .off
     }
 
     /// One row per Space plus the app's own row. Rebuilt only when the Spaces change; the 2 second
@@ -181,7 +181,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func pinnedChanged() {
-        ConfigManager.shared.set("tab-suspend-pinned", pinnedCheck.state == .on ? "true" : "false")
+        ConfigManager.shared.set("tab-discard-pinned", pinnedCheck.state == .on ? "true" : "false")
     }
 
     @objc private func openConfig() { ConfigManager.shared.openInEditor() }

@@ -58,7 +58,7 @@ enum TabLifecycle {
         init(config c: Config) {
             self.init(freezeAfter: c.duration("tab-freeze-timeout"), discardAfter: c.duration("tab-discard-timeout"),
                       archiveAfter: c.duration("tab-archive-timeout"), exclude: c.all("tab-freeze-exclude"),
-                      pressureKeep: c.int("tab-memory-pressure-keep"), suspendPinned: c.bool("tab-suspend-pinned"))
+                      pressureKeep: c.int("tab-memory-pressure-keep"), suspendPinned: c.bool("tab-discard-pinned"))
         }
     }
 
