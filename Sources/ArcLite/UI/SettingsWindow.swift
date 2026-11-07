@@ -6,6 +6,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private weak var browser: BrowserController?
     private let suspendPopup = NSPopUpButton()
     private let pinnedCheck = NSButton(checkboxWithTitle: "Suspend pinned tabs too", target: nil, action: nil)
+    private let blockingCheck = NSButton(checkboxWithTitle: "Block ads and trackers", target: nil, action: nil)
     private let memoryGrid = NSGridView()
     private let totalLabel = NSTextField(labelWithString: "")
     private var timer: Timer?
@@ -28,7 +29,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         build()
         refreshControls()
         ConfigManager.shared.observe { [weak self] _, changed in
-            if changed.contains("tab-discard-timeout") || changed.contains("tab-discard-pinned") { self?.refreshControls() }
+            if !changed.isDisjoint(with: ["tab-discard-timeout", "tab-discard-pinned", "content-blocking"]) { self?.refreshControls() }
         }
     }
 
@@ -53,6 +54,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         suspendPopup.action = #selector(suspendChanged)
         pinnedCheck.target = self
         pinnedCheck.action = #selector(pinnedChanged)
+        blockingCheck.target = self
+        blockingCheck.action = #selector(blockingChanged)
 
         let suspendRow = NSStackView(views: [NSTextField(labelWithString: "Suspend background tabs after"), suspendPopup])
         suspendRow.spacing = 8
@@ -69,6 +72,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let stack = NSStackView(views: [
             heading("Tabs"), suspendRow, pinnedCheck,
             note("Suspended tabs are unloaded from memory and reload when you select them. Tabs playing sound or using the camera or microphone are never suspended."),
+            heading("Privacy"), blockingCheck,
+            note("Uses the EasyList and EasyPrivacy lists. Pages also load faster and use less memory. Reload open pages after changing this."),
             heading("Memory"), memoryGrid, totalLabel,
             footer,
         ])
@@ -76,6 +81,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         stack.alignment = .leading
         stack.spacing = 10
         stack.setCustomSpacing(22, after: stack.views[3])
+        stack.setCustomSpacing(22, after: stack.views[6])
         stack.setCustomSpacing(22, after: totalLabel)
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -105,6 +111,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             if (ConfigValue.duration(value) ?? -1) == current { suspendPopup.select(suspendPopup.lastItem) }
         }
         pinnedCheck.state = c.bool("tab-discard-pinned") ? .on : .off
+        blockingCheck.state = c.bool("content-blocking") ? .on : .off
     }
 
     /// One row per Space plus the app's own row. Rebuilt only when the Spaces change; the 2 second
@@ -182,6 +189,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     @objc private func pinnedChanged() {
         ConfigManager.shared.set("tab-discard-pinned", pinnedCheck.state == .on ? "true" : "false")
+    }
+
+    @objc private func blockingChanged() {
+        ConfigManager.shared.set("content-blocking", blockingCheck.state == .on ? "true" : "false")
     }
 
     @objc private func openConfig() { ConfigManager.shared.openInEditor() }

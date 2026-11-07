@@ -220,7 +220,7 @@ enum Schema {
         OptionDef(key: "tab-freeze-timeout", kind: .duration, defaults: ["15m"],
                   description: "Background tabs unused this long are paused: media stops and animations freeze. Saves CPU, not memory. 0 = never.",
                   category: "Tabs"),
-        OptionDef(key: "tab-discard-timeout", kind: .duration, defaults: ["60m"],
+        OptionDef(key: "tab-discard-timeout", kind: .duration, defaults: ["30m"],
                   description: "Background tabs unused this long are unloaded from memory and reload when you select them (Settings calls this suspending). Tabs playing sound or using the camera or microphone are never suspended. 0 = never.",
                   category: "Tabs"),
         OptionDef(key: "tab-discard-pinned", kind: .bool, defaults: ["false"],
@@ -271,7 +271,7 @@ enum Schema {
                   category: "History"),
 
         // Privacy
-        OptionDef(key: "content-blocking", kind: .bool, defaults: ["false"],
+        OptionDef(key: "content-blocking", kind: .bool, defaults: ["true"],
                   description: "Block ads and trackers with the content-blocker-list filter lists (WebKit content rules). Lists given as URLs are downloaded only while this is on.",
                   category: "Privacy"),
         OptionDef(key: "content-blocker-list", kind: .string,

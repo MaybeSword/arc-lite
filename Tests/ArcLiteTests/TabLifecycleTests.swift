@@ -134,7 +134,7 @@ final class TabLifecycleTests: XCTestCase {
     func testPolicyFromConfigDefaults() {
         let p = L.Policy(config: .defaults)
         XCTAssertEqual(p.freezeAfter, 15 * 60)
-        XCTAssertEqual(p.discardAfter, 60 * 60)
+        XCTAssertEqual(p.discardAfter, 30 * 60)
         XCTAssertEqual(p.archiveAfter, 12 * 3600)
         XCTAssertEqual(p.pressureKeep, 2)
         XCTAssertFalse(p.suspendPinned)
