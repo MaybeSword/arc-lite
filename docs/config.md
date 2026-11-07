@@ -122,8 +122,8 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `tab-freeze-timeout` | duration (e.g. 90s, 15m, 1h) | `15m` | Background tabs unused this long are paused: media stops and animations freeze. Saves CPU, not memory. 0 = never. |
-| `tab-discard-timeout` | duration (e.g. 90s, 15m, 1h) | `60m` | Background tabs unused this long are suspended: unloaded from memory, then reloaded when you select them. Tabs playing sound or using the camera or microphone are never suspended. 0 = never. |
-| `tab-suspend-pinned` | bool | `false` | Pinned tabs can be paused and suspended like other tabs. Off keeps them loaded. |
+| `tab-discard-timeout` | duration (e.g. 90s, 15m, 1h) | `30m` | Background tabs unused this long are unloaded from memory and reload when you select them (Settings calls this suspending). Tabs playing sound or using the camera or microphone are never suspended. 0 = never. |
+| `tab-discard-pinned` | bool | `false` | Pinned tabs can be frozen and discarded like other tabs. Off keeps them loaded. |
 | `tab-freeze-exclude` | string | *(unset)* | Domain never frozen or discarded (subdomains included). *Repeatable.* |
 | `tab-archive-timeout` | duration (e.g. 90s, 15m, 1h) | `12h` | Today (unpinned) tabs unused this long are closed and moved to the archive, like Arc. 0 = never. |
 | `closed-tab-history` | integer 0...1000 | `100` | How many closed tabs reopen-closed-tab remembers. 0 turns it off. |
@@ -148,7 +148,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `content-blocking` | bool | `false` | Block ads and trackers with the content-blocker-list filter lists (WebKit content rules). Lists given as URLs are downloaded only while this is on. |
+| `content-blocking` | bool | `true` | Block ads and trackers with the content-blocker-list filter lists (WebKit content rules). Lists given as URLs are downloaded only while this is on. |
 | `content-blocker-list` | string | `https://easylist.to/easylist/easylist.txt`<br>`https://easylist.to/easylist/easyprivacy.txt` | Adblock Plus style filter list: an https URL or a file path (relative to the config folder). Any value replaces the defaults. *Repeatable.* |
 | `content-blocker-allow` | string | *(unset)* | Site where nothing is blocked (subdomains included), e.g. example.com. *Repeatable.* |
 | `content-blocker-update-interval` | duration (e.g. 90s, 15m, 1h) | `4d` | How often downloaded filter lists are fetched again. 0 downloads once and keeps that copy. |
