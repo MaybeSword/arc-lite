@@ -2,7 +2,9 @@ import ArcLiteImport
 import Foundation
 
 /// Adapts the ArcLiteImport tree to the app model: Spaces and their pinned tabs and folders.
-/// Folders keep their nesting, empty ones included. Favourites and unpinned tabs are not imported.
+/// Folders keep their nesting, empty ones included. Arc's favourites are shared by every Space of a
+/// profile, so they go into a "Favorites" folder in the first Space of that profile only.
+/// Unpinned (Today) tabs are not imported.
 enum ArcImport {
     struct PinnedTab: Equatable {
         var title: String
@@ -32,12 +34,16 @@ enum ArcImport {
     /// separate and a second import maps them to the same ArcLite Spaces again.
     static func spaces(from sidebar: ArcSidebar) -> [ImportedSpace] {
         var used = Set<String>()
+        var profilesWithFavorites = Set<String>()
         return sidebar.spaces.map { sp in
             var name = sp.title, n = 2
             while used.contains(name) { name = "\(sp.title) \(n)"; n += 1 }
             used.insert(name)
-            return ImportedSpace(spec: SpaceSpec(name: name, colorHex: sp.colorHex, icon: sp.emoji ?? ""),
-                                 pinned: sp.pinned.map(node))
+            var pinned = sp.pinned.map(node)
+            if !sp.favorites.isEmpty, profilesWithFavorites.insert(sp.profile ?? "default").inserted {
+                pinned.insert(.folder("Favorites", sp.favorites.map(node)), at: 0)
+            }
+            return ImportedSpace(spec: SpaceSpec(name: name, colorHex: sp.colorHex, icon: sp.emoji ?? ""), pinned: pinned)
         }
     }
 

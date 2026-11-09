@@ -33,20 +33,38 @@ final class ArcImportTests: XCTestCase {
         XCTAssertNotNil(sp[0].spec.color, "Arc color must parse as an ArcLite color")
         XCTAssertNil(sp[1].spec.colorHex, "no Arc color means auto")
         XCTAssertEqual(sp[1].spec.icon, "briefcase")
-        XCTAssertEqual(sp[0].pinned, [
+        XCTAssertEqual(Array(sp[0].pinned.dropFirst()), [
             .tab(.init(title: "Docs", url: u("https://example.com/docs"))),
             .folder("Folder A", [.tab(.init(title: "Saved A1", url: u("https://example.com/a1"))),
                                  .tab(.init(title: "A2", url: u("https://example.com/a2")))]),
             .tab(.init(title: "Home", url: u("https://example.org/"))),
         ])
-        // Unpinned (Today) tabs and favourites are not imported.
+        // Unpinned (Today) tabs are not imported; everything pinned and every favourite is.
         let sidebar = try ArcImporter.read(contentsOf: fixture("normal"))
         XCTAssertEqual(sidebar.spaces[0].unpinnedTabCount, 2)
-        XCTAssertEqual(sp.map(\.tabs.count), sidebar.spaces.map(\.pinnedTabCount))
         let favURLs = Set(sidebar.favoritesByProfile.values.joined().flatMap(\.flattenedTabs).map(\.url))
         let pinnedURLs = Set(sidebar.spaces.flatMap(\.flattenedPinnedTabs).map(\.url))
-        XCTAssertEqual(Set(sp.flatMap(\.tabs).map(\.url)), pinnedURLs)
-        XCTAssertTrue(favURLs.subtracting(pinnedURLs).isDisjoint(with: Set(sp.flatMap(\.tabs).map(\.url))))
+        XCTAssertEqual(Set(sp.flatMap(\.tabs).map(\.url)), pinnedURLs.union(favURLs))
+    }
+
+    func testFavoritesGoToFirstSpaceOfEachProfileOnce() throws {
+        let sidebar = try ArcImporter.read(contentsOf: fixture("normal"))
+        let sp = ArcImport.spaces(from: sidebar)
+        var seen = Set<String>()
+        for (arc, imported) in zip(sidebar.spaces, sp) {
+            let first = seen.insert(arc.profile ?? "default").inserted && !arc.favorites.isEmpty
+            guard case .folder(let name, let items)? = imported.pinned.first, name == "Favorites" else {
+                XCTAssertFalse(first, "\(arc.title) should start with Favorites"); continue
+            }
+            XCTAssertTrue(first, "\(arc.title) got favourites a second time")
+            XCTAssertEqual(items.flatMap(ArcImport.tabs).map(\.url), arc.favorites.flatMap(\.flattenedTabs).map(\.url))
+        }
+        // Two Spaces sharing a profile get the folder once.
+        let shared = ArcSidebar(formatVersion: 1, spaces: [
+            ArcSpace(id: "a", title: "A", profile: "default", favorites: [.tab(ArcTab(title: "M", url: u("https://m.example")))]),
+            ArcSpace(id: "b", title: "B", profile: "default", favorites: [.tab(ArcTab(title: "M", url: u("https://m.example")))]),
+        ])
+        XCTAssertEqual(ArcImport.spaces(from: shared).map(\.tabs.count), [1, 0])
     }
 
     func testNestedFoldersKeepTheirTree() throws {
@@ -133,8 +151,8 @@ final class ArcImportTests: XCTestCase {
         var model: [String: Folder] = ["Personal": personal]
         let r = apply(sp, to: &model)
         XCTAssertEqual(r.spaces, 1, "existing Personal is reused")
-        XCTAssertEqual(personal.tabs.map(\.title), ["", "Saved A1", "A2", "Home"])
-        XCTAssertEqual(model["Work"]?.tabs.count, 1)
+        XCTAssertEqual(personal.tabs.map(\.title), ["", "Mail", "Calendar", "Saved A1", "A2", "Home"])
+        XCTAssertEqual(model["Work"]?.tabs.count, 2, "Work is another Arc profile, so it has its own favourites")
     }
 
     func testSameURLTwiceInOneSpaceIsAddedOnce() {
