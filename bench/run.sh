@@ -16,6 +16,8 @@ DIR=$(mktemp -d /tmp/arclite-bench.XXXXXX)
 head -n "$N" "$ROOT/bench/urls-30.txt" > "$DIR/urls"
 printf 'restore-session = false\ntab-discard-on-memory-pressure = false\n%b\n' "${EXTRA_CONFIG:-}" > "$DIR/config"
 [ -n "$FILTERS" ] && cp -R "$FILTERS" "$DIR/filters"
+# A run on a Mac that's already short of memory isn't comparable; say how much was free.
+FREE=$(memory_pressure 2>/dev/null | awk '/free percentage/ {print $NF}')
 open -n "$APP" --args --config "$DIR/config" --open-urls-file "$DIR/urls"
 sleep 3
 PID=$(pgrep -n -x ArcLite)
@@ -23,7 +25,7 @@ START=$(date +%s)
 for t in $SAMPLES; do
   while [ $(( $(date +%s) - START )) -lt "$t" ]; do sleep 5; done
   line=$("$ROOT/scripts/measure-memory.sh" "$PID" | tail -1)
-  echo "tabs=$N t=${t}s $line"
+  echo "tabs=$N t=${t}s free_at_start=$FREE $line"
 done
 kill "$PID"; sleep 2
 rm -rf "$DIR"
