@@ -1049,8 +1049,15 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let (t, _) = tab(for: webView) else { return }
+        Log.write("page process ended: \(t.url?.host ?? "?")")
         // A background tab would otherwise show a blank page when selected: drop it so it reloads then.
-        if webView.window != nil { webView.reload() } else { destroy(t); rebuildSidebars() }
+        guard webView.window != nil else { destroy(t); rebuildSidebars(); return }
+        if let last = t.lastCrashReload, Date().timeIntervalSince(last) < 30 {
+            showNotice("This page keeps crashing. Reload it when you want to try again.")
+            return
+        }
+        t.lastCrashReload = Date()
+        webView.reload()
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
