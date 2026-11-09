@@ -32,14 +32,11 @@ sidebar stops the import with a message saying why.
 | Item with `data.tab.savedURL`                            | Pinned tab (title: item `title`, else `savedTitle`) |
 | Item with `data.list` (or children and no tab data)      | Pinned folder, nested the same way as in Arc (empty ones too) |
 | Unpinned section (`"unpinned"`)                          | Counted only, not imported                |
-| Favourites (`topAppsContainerIDs`, per profile)          | Parsed, not imported (see below)          |
+| Favourites (`topAppsContainerIDs`, per profile)          | A Favorites folder in the first Space of that profile |
 
 ## What is skipped
 
 - Today (unpinned) tabs. Only their count is read.
-- Favourites. The parser returns them per Space (by profile) and per profile, but the app does
-  not turn them into pinned tabs. They are shared across every Space of a profile, so adding
-  them to each Space would duplicate them. A favourites row can be added later.
 - Profiles, split views, easels, notes and other item kinds without a tab URL.
 - Cookies, passwords and history. Arc does not store them in this file.
 
