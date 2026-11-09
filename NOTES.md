@@ -103,6 +103,18 @@ If one of these ever shows up in a profile as a real cost, the converter is the 
 - Fresh clone: `git clone`, `scripts/build-app.sh`, `swift test` all pass with nothing else installed.
 - Hardened runtime: an ad hoc build signed with `--options runtime` and the entitlements loads pages.
 
+## Security review (2026-11-09)
+
+- Engine patches come with macOS and Safari updates, the same WebKit Safari uses. Keeping macOS
+  current keeps ArcLite current.
+- Bad TLS certificates are rejected (no challenge handler, so WebKit's default applies) and there
+  is no way to click past them.
+- Fraudulent site warnings and HTTPS upgrades for known hosts are on (WebKit defaults, checked).
+- Downloads get the quarantine flag from WebKit's network process, so Gatekeeper checks them.
+- Fixed: pages could open unlimited tabs with window.open without a click.
+- Limits: no passkeys (WebKit needs a browser entitlement Apple grants on request), no private
+  window, no built-in password manager, and the app's own code hasn't had an outside review.
+
 ## Open questions for you
 
 - The name. "ArcLite" uses Arc's name, and Arc is a trademark of The Browser Company. Worth
