@@ -150,6 +150,10 @@ final class ConfigManager {
 enum Log {
     /// Read on every write, so a log-file change applies at once (no restart).
     static var url: URL {
+        // Tests feed the code broken files on purpose; keep that out of the real log.
+        if NSClassFromString("XCTestCase") != nil {
+            return FileManager.default.temporaryDirectory.appendingPathComponent("arclite-tests.log")
+        }
         let set = ConfigManager.shared.config.string("log-file")
         let isDefault = set.isEmpty || set == Schema.byKey["log-file"]?.defaults.first
         // A --config run logs next to its config unless it names a log file itself.
