@@ -567,6 +567,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = dataStore(for: space)
         cfg.preferences.isElementFullscreenEnabled = true
+        // Pages may open windows only in response to a click, like Safari's popup blocking.
+        cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
         userCSS.install(into: cfg.userContentController)
         for l in contentBlocker.lists { cfg.userContentController.add(l) }
         MediaTracker.install(on: cfg, handler: self)
