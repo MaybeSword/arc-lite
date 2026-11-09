@@ -75,6 +75,34 @@ Nothing moved. The measurements say it wouldn't help:
 
 If one of these ever shows up in a profile as a real cost, the converter is the first candidate.
 
+## What changed in this pass
+
+- Custom icon set: 49 SVG icons on one grid, stroke and corner style, replacing every SF Symbol.
+  Spaces use them instead of emoji; old emoji map to the nearest icon or the first letter.
+- App icon, About window, first-run welcome, Settings window (suspend time, pinned tabs, blocking,
+  memory per Space).
+- Pinned tabs are never suspended unless `tab-discard-pinned` is on.
+- Defaults: content blocking on, tabs suspended after 30 minutes instead of 60. Both were your call.
+- Time asleep no longer counts toward tab timers. Before, waking the Mac unloaded every
+  background tab at once.
+- A page that crashes twice in 30 seconds stops reloading instead of looping.
+- Reduce motion is respected: nothing slides, things fade.
+- Camera, microphone and location usage messages in Info.plist, and matching entitlements for
+  signed builds. Without them, macOS could stop the app when a site asked for the camera.
+- docs/config.md had drifted from the schema; a test now catches that.
+- Release script, PUBLISHING.md, CONTRIBUTING.md, issue templates. Old build report and QA
+  screenshots removed.
+
+## Checks
+
+- Arc import with a real profile: 4 Spaces, 34 pinned tabs, 4 folders, and a second import adds
+  nothing. The importer only calls `Data(contentsOf:)` on Arc's file. The in-app import (from the
+  welcome screen) then ran on that profile: it added the one pin made in Arc since the last import,
+  and afterwards every Arc pin was in ArcLite. Arc's favourites in that file belong to the default
+  profile, which none of the Spaces use, so there was nothing to bring over for them.
+- Fresh clone: `git clone`, `scripts/build-app.sh`, `swift test` all pass with nothing else installed.
+- Hardened runtime: an ad hoc build signed with `--options runtime` and the entitlements loads pages.
+
 ## Open questions for you
 
 - The name. "ArcLite" uses Arc's name, and Arc is a trademark of The Browser Company. Worth
