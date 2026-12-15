@@ -38,7 +38,7 @@ enum OptionKind {
             guard let i = Int(v) else { return "expected an integer, got \"\(v)\"" }
             return r.contains(i) ? nil : "\(i) is out of range \(r.lowerBound)...\(r.upperBound)"
         case .double(let r):
-            guard let d = Double(v) else { return "expected a number, got \"\(v)\"" }
+            guard let d = Double(v), d.isFinite else { return "expected a number, got \"\(v)\"" }
             return r.contains(d) ? nil : "\(fmt(d)) is out of range \(fmt(r.lowerBound))...\(fmt(r.upperBound))"
         case .color:
             if v.isEmpty { return nil }
@@ -50,7 +50,8 @@ enum OptionKind {
     }
 }
 
-private func fmt(_ d: Double) -> String { d == d.rounded() ? String(Int(d)) : String(d) }
+/// Never traps: Int(d) would crash on infinity or values beyond Int's range (e.g. 1e100).
+func fmt(_ d: Double) -> String { Int(exactly: d).map(String.init) ?? String(d) }
 
 struct OptionDef {
     let key: String
