@@ -39,3 +39,30 @@ final class ConfigEditorTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
     }
 }
+
+/// M2: the editor splits lines like the parser and keeps the file's line endings.
+final class ConfigEditorLineEndingTests: XCTestCase {
+    private func keys(_ text: String) -> [String] {
+        ConfigParser.lines(of: Data(text.utf8)).compactMap { $0 }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+            .map { String($0.prefix { $0 != " " }) }
+    }
+
+    func testCROnlyFileKeepsOtherLines() {
+        let text = "font-size = 15\rsidebar-width = 300\rcontent-blocking = true\r"
+        let out = ConfigEditor.set("font-size", to: "16", in: text)
+        XCTAssertEqual(out, "font-size = 16\rsidebar-width = 300\rcontent-blocking = true\r")
+    }
+
+    func testCRLFFileKeepsCRLF() {
+        let out = ConfigEditor.set("sidebar-width", to: "280", in: "font-size = 15\r\nsidebar-width = 300\r\n")
+        XCTAssertEqual(out, "font-size = 15\r\nsidebar-width = 280\r\n")
+        XCTAssertEqual(ConfigEditor.set("new-tab-url", to: "x", in: "font-size = 15\r\n"), "font-size = 15\r\nnew-tab-url = x\r\n")
+    }
+
+    func testLFAndBOM() {
+        let out = ConfigEditor.set("font-size", to: "16", in: "\u{FEFF}font-size = 15\nsidebar-width = 300\n")
+        XCTAssertEqual(out, "\u{FEFF}font-size = 16\nsidebar-width = 300\n")
+        XCTAssertEqual(keys(out), ["font-size", "sidebar-width"])
+    }
+}

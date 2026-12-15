@@ -67,6 +67,24 @@ final class ArcImportTests: XCTestCase {
         XCTAssertEqual(ArcImport.spaces(from: shared).map(\.tabs.count), [1, 0])
     }
 
+    /// The owner's real file: Favorites only in the default profile, every Space on a custom profile.
+    func testFavoritesOfAProfileWithNoSpaceAreImported() {
+        let fav = ArcNode.tab(ArcTab(title: "Mail", url: u("https://mail.example")))
+        let other = ArcNode.tab(ArcTab(title: "Chat", url: u("https://chat.example")))
+        let s = ArcSidebar(formatVersion: 1, spaces: [
+            ArcSpace(id: "a", title: "A", profile: "custom:Profile 1", pinned: [.tab(ArcTab(title: "P", url: u("https://p.example")))]),
+            ArcSpace(id: "b", title: "B", profile: "custom:Profile 2"),
+        ], favoritesByProfile: ["default": [fav], "custom:Profile 1": [], "custom:Profile 9": [other]])
+        let sp = ArcImport.spaces(from: s)
+        XCTAssertEqual(sp[0].pinned.prefix(2), [.folder("Favorites", [.tab(.init(title: "Mail", url: u("https://mail.example")))]),
+                                               .folder("Favorites (Profile 9)", [.tab(.init(title: "Chat", url: u("https://chat.example")))])])
+        XCTAssertEqual(sp[1].pinned, [])
+        var model: [String: Folder] = [:]
+        XCTAssertEqual(apply(sp, to: &model).tabs, 3)
+        XCTAssertEqual(apply(ArcImport.spaces(from: s), to: &model).tabs, 0, "reimport adds nothing")
+        XCTAssertEqual(model["A"]?.folders.count, 2)
+    }
+
     func testNestedFoldersKeepTheirTree() throws {
         let sp = try ArcImport.read(fixture("nested"))
         var model: [String: Folder] = [:]
@@ -182,5 +200,11 @@ final class ArcImportTests: XCTestCase {
         print("ARC-APP spaces=\(first.spaces) tabs=\(first.tabs) parsedPinned=\(sidebar.pinnedTabCount) folders=\(folders) arcFolders=\(sidebar.folderCount) colored=\(sp.filter { $0.spec.colorHex != nil }.count) arcEmoji=\(sidebar.spaces.filter { $0.emoji != nil }.count) reimportSpaces=\(second.spaces) reimportTabs=\(second.tabs)")
         XCTAssertEqual(second.tabs, 0)
         XCTAssertEqual(second.spaces, 0)
+        // Every pinned tab and every favourite (of any profile) must come over; only Today tabs stay behind.
+        let want = Set(sidebar.spaces.flatMap(\.flattenedPinnedTabs).map(\.url))
+            .union(sidebar.favoritesByProfile.values.joined().flatMap(\.flattenedTabs).map(\.url))
+        let got = Set(sp.flatMap(\.tabs).map(\.url))
+        print("ARC-APP-COVERAGE wanted=\(want.count) imported=\(got.count) missing=\(want.subtracting(got).count)")
+        XCTAssertTrue(want.isSubset(of: got), "\(want.subtracting(got).count) URL(s) not imported")
     }
 }

@@ -118,6 +118,28 @@ final class WallpaperWatcherTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    /// A wallpaper change while the previous one is still being read: only the newer palette is used.
+    func testOlderExtractionDoesNotOverwriteNewer() {
+        let a = writePNG("a.png", color: rgb(0xCC2222))
+        let b = writePNG("b.png", color: rgb(0x2244CC))
+        let ref = WallpaperWatcher()
+        let e0 = expectation(description: "reference")
+        ref.onPalette = { _ in e0.fulfill() }
+        ref.check(url: b)
+        wait(for: [e0], timeout: 10)
+
+        let w = WallpaperWatcher()
+        var delivered = 0
+        let e = expectation(description: "palette")
+        w.onPalette = { _ in delivered += 1; e.fulfill() }
+        w.check(url: a)
+        w.check(url: b)
+        wait(for: [e], timeout: 10)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(delivered, 1)
+        XCTAssertEqual(String(describing: w.palette), String(describing: ref.palette))
+    }
+
     func testWatcherIsReleasedWithTimerRunning() {
         weak var weakW: WallpaperWatcher?
         autoreleasepool {

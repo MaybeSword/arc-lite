@@ -9,6 +9,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private let blockingCheck = NSButton(checkboxWithTitle: "Block ads and trackers", target: nil, action: nil)
     private let memoryGrid = NSGridView()
     private let totalLabel = NSTextField(labelWithString: "")
+    private let defaultButton = NSButton(title: "Make ArcLite the Default Browser", target: nil, action: nil)
+    private let defaultLabel = NSTextField(labelWithString: "")
     private var timer: Timer?
 
     private static let choices: [(String, String)] = [
@@ -65,6 +67,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         totalLabel.textColor = .secondaryLabelColor
         totalLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
 
+        defaultButton.target = self
+        defaultButton.action = #selector(makeDefault)
+        defaultLabel.textColor = .secondaryLabelColor
+        let defaultRow = NSStackView(views: [defaultButton, defaultLabel])
+        defaultRow.spacing = 8
+
         let openConfig = NSButton(title: "Open Config File", target: self, action: #selector(openConfig))
         let footer = NSStackView(views: [note("Everything else is in the config file."), openConfig])
         footer.spacing = 12
@@ -75,6 +83,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             heading("Privacy"), blockingCheck,
             note("Uses the EasyList and EasyPrivacy lists. Pages also load faster and use less memory. Reload open pages after changing this."),
             heading("Memory"), memoryGrid, totalLabel,
+            heading("Default Browser"), defaultRow,
             footer,
         ])
         stack.orientation = .vertical
@@ -83,6 +92,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         stack.setCustomSpacing(22, after: stack.views[3])
         stack.setCustomSpacing(22, after: stack.views[6])
         stack.setCustomSpacing(22, after: totalLabel)
+        stack.setCustomSpacing(22, after: defaultRow)
         stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
@@ -112,6 +122,14 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         pinnedCheck.state = c.bool("tab-discard-pinned") ? .on : .off
         blockingCheck.state = c.bool("content-blocking") ? .on : .off
+        refreshDefault()
+    }
+
+    private func refreshDefault() {
+        let isDefault = DefaultBrowser.isDefault
+        defaultButton.isHidden = isDefault
+        defaultButton.isEnabled = DefaultBrowser.canSet
+        defaultLabel.stringValue = isDefault ? "ArcLite is your default browser." : DefaultBrowser.canSet ? "" : "Run ArcLite.app to set this."
     }
 
     /// One row per Space plus the app's own row. Rebuilt only when the Spaces change; the 2 second
@@ -196,4 +214,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func openConfig() { ConfigManager.shared.openInEditor() }
+
+    @objc private func makeDefault() {
+        DefaultBrowser.userRequestedMakeDefault { [weak self] in self?.refreshDefault() }
+    }
 }

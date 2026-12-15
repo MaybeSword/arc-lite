@@ -1,6 +1,6 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var browser: BrowserController?
     private var welcome: WelcomeWindow?
     /// URLs and files AppKit hands over before applicationDidFinishLaunching (launch by clicking a link).
@@ -61,8 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let browser else { pendingURLs += urls; return }
         for u in urls { browser.openTab(url: u) }
-        // A link clicked in another app after the window was closed must not open into a hidden window.
-        if !browser.isWindowVisible { browser.showWindow() }
+        // A link clicked in another app after the window was closed must not open into a hidden window,
+        // and the window that got the tab comes to the front (the tab opens in the last-used window).
+        if !browser.isWindowVisible { browser.showWindow() } else { browser.window.makeKeyAndOrderFront(nil) }
     }
 
     func buildMenu() {
@@ -92,9 +93,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         openConfig.target = self
         let reloadConfig = item("Reload Config", #selector(reloadConfig))
         reloadConfig.target = self
+        let makeDefault = item("Make ArcLite the Default Browser…", #selector(makeDefaultBrowser))
+        makeDefault.target = self
         sub("ArcLite", [
             { let i = item("About ArcLite", #selector(showAbout)); i.target = self; return i }(),
-            .separator(), settings, openConfig, reloadConfig, .separator(),
+            .separator(), settings, openConfig, reloadConfig, makeDefault, .separator(),
             { let i = NSMenuItem(title: "Services", action: nil, keyEquivalent: ""); i.submenu = NSMenu(); NSApp.servicesMenu = i.submenu; return i }(),
             .separator(),
             item("Hide ArcLite", #selector(NSApplication.hide(_:)), "h"),
@@ -106,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let closeWindow = item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
         sub("File", [
             act("New Tab", "new-tab"), act("New Window", "new-window"), act("Open Location…", "focus-address"), .separator(),
-            act("Close Tab", "close-tab"), closeWindow, act("Reopen Closed Tab", "reopen-closed-tab"), act("Reopen Closed Window", "reopen-closed-window"),
+            act("Close Tab", "close-tab"), closeWindow, act("Reopen Closed Tab", "reopen-closed-tab"), act("Reopen Closed Window", "reopen-closed-window"), .separator(), act("Print…", "print"),
         ])
         sub("Edit", [
             item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
@@ -191,4 +194,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func newWindow() { browser?.newWindow() }
     @objc private func reopenClosedWindow() { browser?.reopenClosedWindow() }
     @objc private func reloadConfig() { ConfigManager.shared.reload(manual: true) }
+    @objc private func makeDefaultBrowser() { DefaultBrowser.userRequestedMakeDefault() }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(makeDefaultBrowser) { return DefaultBrowser.canSet && !DefaultBrowser.isDefault }
+        return true
+    }
 }

@@ -1209,6 +1209,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         let e = error as NSError
         // Cancelled, "frame load interrupted" (a download or external app took over).
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
+        Log.write("load failed: \(e.domain) \(e.code) \(e.localizedDescription)")
         let visible = isPeek(webView) || tab(for: webView).map { t in windows.contains { $0.activeTab === t.0 } } == true
         if visible { showNotice(e.localizedDescription) }
     }

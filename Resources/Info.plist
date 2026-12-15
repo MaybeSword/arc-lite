@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleName</key><string>ArcLite</string>
   <key>CFBundleDisplayName</key><string>ArcLite</string>
   <key>CFBundleIdentifier</key><string>dev.arclite.browser</string>
@@ -19,16 +21,48 @@
   <key>NSMicrophoneUsageDescription</key><string>A website you're on wants to use the microphone.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>A website you're on wants to know your location.</string>
   <key>NSLocationUsageDescription</key><string>A website you're on wants to know your location.</string>
+  <!-- A browser must load plain-http sites; without this WebKit fails them with NSURLErrorDomain -1022. -->
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsArbitraryLoads</key><true/></dict>
   <key>CFBundleURLTypes</key>
-  <array><dict>
-    <key>CFBundleURLName</key><string>Web site URL</string>
-    <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
-  </dict></array>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>Web site URL</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleURLName</key><string>Local file URL</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleURLSchemes</key><array><string>file</string></array>
+    </dict>
+  </array>
   <key>CFBundleDocumentTypes</key>
-  <array><dict>
-    <key>CFBundleTypeName</key><string>HTML document</string>
-    <key>CFBundleTypeRole</key><string>Viewer</string>
-    <key>LSItemContentTypes</key><array><string>public.html</string></array>
-  </dict></array>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>HTML document</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Default</string>
+      <key>LSItemContentTypes</key><array><string>public.html</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>XHTML document</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Default</string>
+      <key>LSItemContentTypes</key><array><string>public.xhtml</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Web archive</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>com.apple.webarchive</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>PDF document</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>com.adobe.pdf</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>

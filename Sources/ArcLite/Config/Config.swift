@@ -72,14 +72,31 @@ struct Entry {
     let line: Int
 }
 
+/// Whether the top-level config file itself was read. A reload that can't read it keeps the last good config.
+enum RootStatus: Equatable { case ok, missing, unreadable }
+
 enum ConfigParser {
     /// Reads `file` and everything it includes with `config-file`, in order.
-    static func parse(file: URL) -> (entries: [Entry], diagnostics: [Diagnostic], files: [URL]) {
+    static func parse(file: URL) -> (entries: [Entry], diagnostics: [Diagnostic], files: [URL], root: RootStatus) {
         var entries: [Entry] = [], diags: [Diagnostic] = [], files: [URL] = []
         var visiting = Set<String>()
+        var root = RootStatus.ok
+        var loads = 0, totalBytes = 0, limitReported = false
 
-        func load(_ url: URL, optional: Bool, from: (URL, Int)?) {
+        func load(_ url: URL, optional: Bool, from: (URL, Int)?, depth: Int) {
             let path = url.standardizedFileURL.path
+            let isRoot = from == nil
+            // Includes are bounded in depth, count and total size, so a long or branching chain can't
+            // exhaust the stack or stall launch even though each file is under maxFileSize.
+            if depth > maxIncludeDepth || loads >= maxIncludedFiles || totalBytes > maxTotalBytes {
+                if !limitReported {
+                    limitReported = true
+                    diags.append(Diagnostic(file: from?.0, line: from?.1 ?? 0,
+                                            message: "config-file \(path): too many or too deeply nested includes (at most \(maxIncludeDepth) deep, \(maxIncludedFiles) files); skipped"))
+                }
+                return
+            }
+            loads += 1
             files.append(url.standardizedFileURL)
             if visiting.contains(path) {
                 diags.append(Diagnostic(file: from?.0, line: from?.1 ?? 0, message: "config-file \(path) includes itself; skipped"))
@@ -88,14 +105,20 @@ enum ConfigParser {
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
             if size > maxFileSize {
                 diags.append(Diagnostic(file: url, line: 0, message: "file is larger than \(maxFileSize / 1_048_576) MB; ignored"))
+                if isRoot { root = .unreadable }
                 return
             }
             guard let data = try? Data(contentsOf: url) else {
+                if isRoot {
+                    root = FileManager.default.fileExists(atPath: url.path) ? .unreadable : .missing
+                    if root == .unreadable { diags.append(Diagnostic(file: url, line: 0, message: "could not be read")) }
+                }
                 if !optional && from != nil {
                     diags.append(Diagnostic(file: from?.0, line: from?.1 ?? 0, message: "config-file \(path) could not be read"))
                 }
                 return
             }
+            totalBytes += data.count
             visiting.insert(path)
             defer { visiting.remove(path) }
             for (i, lineText) in lines(of: data).enumerated() {
@@ -122,15 +145,19 @@ enum ConfigParser {
                     if value.isEmpty { continue }
                     let opt = value.hasPrefix("?")
                     let p = opt ? String(value.dropFirst()) : value
-                    load(ConfigValue.expandPath(p, relativeTo: url.deletingLastPathComponent()), optional: opt, from: (url, i + 1))
+                    load(ConfigValue.expandPath(p, relativeTo: url.deletingLastPathComponent()), optional: opt, from: (url, i + 1), depth: depth + 1)
                     continue
                 }
                 entries.append(Entry(key: key, value: value, file: url, line: i + 1))
             }
         }
-        load(file, optional: true, from: nil)
-        return (entries, diags, files)
+        load(file, optional: true, from: nil, depth: 0)
+        return (entries, diags, files, root)
     }
+
+    static let maxIncludeDepth = 16
+    static let maxIncludedFiles = 64
+    static let maxTotalBytes = 16 * 1_048_576
 
     /// Config files are small; anything bigger is a mistake (or not a config) and would stall the reload.
     static let maxFileSize = 4 * 1_048_576
@@ -218,6 +245,10 @@ struct Config: Equatable {
         var cfg = Config.defaults
         var diags: [Diagnostic] = []
         var touchedRepeatable = Set<String>()
+        // Repeatable keys with at least one accepted line (or an explicit clear), and the last rejected
+        // line of keys that had none: those keep `previous`'s list instead of ending up empty.
+        var acceptedRepeatable = Set<String>()
+        var rejectedRepeatable: [String: Entry] = [:]
         // Keys set by an earlier valid line of this load: a later bad line keeps that value, not `previous`.
         var setHere = Set<String>()
         for e in entries {
@@ -227,14 +258,29 @@ struct Config: Equatable {
                     touchedRepeatable.insert(e.key)
                     if !def.appendsToDefaults { cfg.values[e.key] = [] }
                 }
-                if e.value.isEmpty || e.value == "clear" { cfg.values[e.key] = []; continue }
+                if e.value.isEmpty || e.value == "clear" { cfg.values[e.key] = []; acceptedRepeatable.insert(e.key); continue }
                 if let err = def.kind.validate(e.value) {
-                    diags.append(Diagnostic(file: e.file, line: e.line, message: "\(e.key): \(err); ignored"))
+                    // A broken "Work,..." line keeps the last good "Work,..." line, so a typo in one Space
+                    // doesn't make it vanish (and unload its tabs).
+                    if !def.appendsToDefaults, let id = identity(e.value),
+                       cfg.values[e.key]?.contains(where: { identity($0) == id }) != true,
+                       let prev = previous.values[e.key]?.first(where: { identity($0) == id }) {
+                        diags.append(Diagnostic(file: e.file, line: e.line, message: "\(e.key): \(err); keeping \(prev)"))
+                        cfg.values[e.key, default: []].append(prev)
+                        acceptedRepeatable.insert(e.key)
+                    } else {
+                        diags.append(Diagnostic(file: e.file, line: e.line, message: "\(e.key): \(err); ignored"))
+                        rejectedRepeatable[e.key] = e
+                    }
                     continue
                 }
-                // Uncommenting a default keybind must not list it twice.
-                if def.appendsToDefaults, cfg.values[e.key]?.contains(e.value) == true { continue }
+                if def.appendsToDefaults, let i = cfg.values[e.key]?.firstIndex(of: e.value) {
+                    // Uncommenting a default keybind must not list it twice, but it moves to the end: order
+                    // matters ("cmd+t=unbind" then "cmd+t=new-tab" must end with cmd+t bound).
+                    cfg.values[e.key]?.remove(at: i)
+                }
                 cfg.values[e.key, default: []].append(e.value)
+                acceptedRepeatable.insert(e.key)
             } else {
                 if e.value.isEmpty { cfg.values[e.key] = def.defaults; setHere.insert(e.key); continue }
                 if let err = def.kind.validate(e.value) {
@@ -248,7 +294,20 @@ struct Config: Equatable {
                 setHere.insert(e.key)
             }
         }
+        for (key, e) in rejectedRepeatable where !acceptedRepeatable.contains(key) {
+            guard let def = Schema.byKey[key], !def.appendsToDefaults else { continue }
+            let kept = previous.values[key] ?? def.defaults
+            cfg.values[key] = kept
+            diags.append(Diagnostic(file: e.file, line: e.line, message: "\(key): no valid lines; keeping the previous \(kept.count)"))
+        }
         return (cfg, diags)
+    }
+
+    /// The part of a repeatable value that names it ("Work" in "Work,auto,briefcase"), if it has one.
+    private static func identity(_ v: String) -> String? {
+        guard let comma = v.firstIndex(of: ",") else { return nil }
+        let id = v[..<comma].trimmingCharacters(in: .whitespaces)
+        return id.isEmpty ? nil : id
     }
 
     mutating func set(_ key: String, _ value: String) { values[key] = [value] }

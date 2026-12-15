@@ -275,7 +275,12 @@ final class UserCSSInjector {
             return
         }
         FSEventStreamSetDispatchQueue(s, .main)
-        FSEventStreamStart(s)
+        // A stream that won't start must not count as watching, or the polling fallback never kicks in.
+        guard FSEventStreamStart(s) else {
+            Log.write("user-css: could not start watching \(dirs.joined(separator: ", "))")
+            FSEventStreamInvalidate(s); FSEventStreamRelease(s)
+            return
+        }
         stream = s
         watchedDirs = Set(dirs)
     }
