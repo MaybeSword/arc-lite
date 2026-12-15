@@ -574,7 +574,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
         MediaTracker.install(on: cfg, handler: self)
         let w = WKWebView(frame: current.content.bounds, configuration: cfg)
         attach(w, to: tab)
-        if !restoreInteraction(tab, into: w), let u = tab.url { w.open(u) }
+        // At launch, wait (briefly) for last launch's filter lists so restored pages load filtered.
+        contentBlocker.whenReady { [weak self, weak w, weak tab] in
+            guard let self, let w, let tab, tab.webView === w else { return }
+            if !self.restoreInteraction(tab, into: w), let u = tab.url { w.open(u) }
+        }
     }
 
     private func attach(_ w: WKWebView, to tab: Tab) {
