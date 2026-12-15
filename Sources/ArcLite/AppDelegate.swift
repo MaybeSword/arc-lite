@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !browser.isWindowVisible { browser.showWindow() }
     }
 
-    private func buildMenu() {
+    func buildMenu() {
         let main = NSMenu()
         func sub(_ title: String, _ items: [NSMenuItem]) {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
