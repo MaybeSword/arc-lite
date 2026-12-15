@@ -5,7 +5,7 @@ import Foundation
 /// and element hiding (##). Rules it cannot express exactly are skipped, never guessed.
 enum FilterList {
     /// Bumped when the conversion changes, so cached compiled lists are rebuilt.
-    static let converterVersion = 2
+    static let converterVersion = 3
 
     struct Result {
         /// Block and hide rules, in list order.
@@ -31,6 +31,7 @@ enum FilterList {
         var generic: [String] = []
         var genericExceptions: [String: [String]] = [:]
         var specific: [String: [String]] = [:]   // domains key -> selectors
+        var noGenericHide: [String] = []          // sites where generic hiding is off ($generichide)
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") { continue }
@@ -49,6 +50,7 @@ enum FilterList {
             }
             // Other cosmetic syntaxes (#?#, #$#, #%#, $$) are scripts or procedural: not supported.
             if line.contains("#?#") || line.contains("#$#") || line.contains("#%#") || line.contains("$$") { r.skipped += 1; continue }
+            if let site = genericHideException(line) { noGenericHide.append(site); continue }
             if let rule = network(line) {
                 if (rule["action"] as? [String: Any])?["type"] as? String == "ignore-previous-rules" { r.exceptions.append(rule) }
                 else { r.rules.append(rule) }
@@ -68,11 +70,12 @@ enum FilterList {
             if ex.contains("*") { continue }
             except[ex.sorted().joined(separator: ","), default: []].append(sel)
         }
+        let off = Array(Set(noGenericHide)).sorted().map { "*" + $0 }
         for chunk in stride(from: 0, to: plain.count, by: selectorsPerRule) {
-            r.rules.append(hide(Array(plain[chunk..<min(chunk + selectorsPerRule, plain.count)]), domains: nil, unless: nil))
+            r.rules.append(hide(Array(plain[chunk..<min(chunk + selectorsPerRule, plain.count)]), domains: nil, unless: off.isEmpty ? nil : off))
         }
         for (doms, sels) in except.sorted(by: { $0.key < $1.key }) {
-            r.rules.append(hide(sels, domains: nil, unless: doms.split(separator: ",").map { "*" + $0 }))
+            r.rules.append(hide(sels, domains: nil, unless: Array(Set(doms.split(separator: ",").map { "*" + $0 } + off)).sorted()))
         }
         for (doms, sels) in specific.sorted(by: { $0.key < $1.key }) {
             let parts = doms.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -84,6 +87,16 @@ enum FilterList {
             r.rules.append(hide(kept, domains: yes.isEmpty ? nil : yes.map { "*" + $0 }, unless: no.isEmpty ? nil : no.map { "*" + $0 }))
         }
         return r
+    }
+
+    /// "@@||accounts.google.com^$generichide" (or elemhide): the site, where generic element hiding
+    /// is turned off because it breaks the page. Site-specific hiding rules still apply there.
+    static func genericHideException(_ line: String) -> String? {
+        guard line.hasPrefix("@@||"), let d = line.lastIndex(of: "$") else { return nil }
+        let opts = line[line.index(after: d)...].lowercased().split(separator: ",")
+        guard !opts.isEmpty, opts.allSatisfy({ ["generichide", "ghide", "elemhide", "ehide"].contains($0) }) else { return nil }
+        let host = line[line.index(line.startIndex, offsetBy: 4)..<d].trimmingCharacters(in: CharacterSet(charactersIn: "^/"))
+        return isPlainDomain(host) ? host.lowercased() : nil
     }
 
     private static func hide(_ selectors: [String], domains: [String]?, unless: [String]?) -> [String: Any] {

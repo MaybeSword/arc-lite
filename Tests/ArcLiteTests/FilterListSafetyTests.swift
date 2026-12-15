@@ -37,7 +37,7 @@ final class FilterListSafetyTests: XCTestCase {
     func testModifierOnlyExceptionsAreLeftOut() {
         // These only cancel cosmetic filtering or a modifier; as network exceptions they'd unblock trackers.
         let r = FilterList.convert("""
-        @@||www.google.com^$generichide
+        @@||www.google.com^$specifichide
         @@||ads.test^$redirect
         @@||x.test^$csp=script-src 'none'
         /(regex)/
@@ -118,5 +118,27 @@ final class FilterListSafetyTests: XCTestCase {
         b2.whenReady(timeout: 10) { r2.fulfill() }
         wait(for: [r2], timeout: 10)
         XCTAssertTrue(b2.lists.isEmpty)
+    }
+}
+
+final class GenericHideExceptionTests: XCTestCase {
+    func testGenericHidingIsOffOnExemptedSites() throws {
+        let r = FilterList.convert("""
+        ##.ad-banner
+        ##.promo
+        accounts.google.com#@#.promo
+        @@||accounts.google.com^$generichide
+        @@||github.com^$elemhide
+        @@||weird^path.test^$generichide
+        """)
+        XCTAssertEqual(FilterList.genericHideException("@@||github.com^$ghide"), "github.com")
+        XCTAssertNil(FilterList.genericHideException("@@||github.com^$generichide,script"))
+        let triggers = r.rules.compactMap { $0["trigger"] as? [String: Any] }
+        XCTAssertFalse(triggers.isEmpty)
+        for t in triggers {
+            let unless = try XCTUnwrap(t["unless-domain"] as? [String])
+            XCTAssertTrue(unless.contains("*accounts.google.com") && unless.contains("*github.com"), "\(unless)")
+        }
+        XCTAssertEqual(r.skippedExceptions, 1, "the one with a non-domain pattern")
     }
 }
