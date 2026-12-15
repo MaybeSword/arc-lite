@@ -94,7 +94,7 @@ final class BrowserWindow: NSObject {
         let t = activeTab
         content.subviews.forEach { if $0 !== t?.webView { $0.removeFromSuperview() } }
         if let t {
-            if t.webView == nil { browser.ensureLoaded(t, in: activeSpace) }
+            browser.ensureLoaded(t, in: activeSpace)
             if let w = t.webView {
                 let owner = browser.windows.first { $0 !== self && w.isDescendant(of: $0.content) }
                 if let owner, !steal {

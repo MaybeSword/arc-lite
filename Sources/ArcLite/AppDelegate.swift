@@ -90,7 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let newWindow = item("New Window", #selector(newWindow))
         newWindow.target = self
         let closeWindow = item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
-        sub("File", [newWindow, .separator(), closeWindow])
+        let reopenWindow = item("Reopen Closed Window", #selector(reopenClosedWindow))
+        reopenWindow.target = self
+        sub("File", [newWindow, reopenWindow, .separator(), closeWindow])
         sub("Edit", [
             item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
             item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"),
@@ -115,5 +117,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openConfig() { ConfigManager.shared.openInEditor() }
     @objc private func openSettings() { browser?.showSettings() }
     @objc private func newWindow() { browser?.newWindow() }
+    @objc private func reopenClosedWindow() { browser?.reopenClosedWindow() }
     @objc private func reloadConfig() { ConfigManager.shared.reload(manual: true) }
 }

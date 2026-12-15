@@ -74,7 +74,7 @@ enum Schema {
         "focus-address", "command-bar", "toggle-sidebar", "next-tab", "previous-tab",
         "next-space", "previous-space", "goto-space:N", "pin-tab", "reload-config", "open-config", "open-settings",
         "zoom-in", "zoom-out", "zoom-reset", "copy-url", "import-arc", "find",
-        "new-window", "new-folder",
+        "new-window", "new-folder", "reopen-closed-window",
         "unbind",
     ]
 
