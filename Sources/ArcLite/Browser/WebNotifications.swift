@@ -1,0 +1,162 @@
+import AppKit
+import UserNotifications
+import WebKit
+
+/// Web notifications (`new Notification(...)`, as Gmail, Calendar, Slack and Discord use) shown as
+/// macOS notifications. WKWebView has no public way to display them, so a small script replaces
+/// `window.Notification` in each page's main frame and posts to native code, which checks the
+/// origin's permission and hands the notification to Notification Center. Clicking one brings its
+/// tab forward and fires the page's click handler. Service worker notifications
+/// (`registration.showNotification`, Web Push) are not covered.
+final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserNotificationCenterDelegate {
+    static let handlerName = "arcliteNotify"
+
+    /// Asks whether the page may notify; the reply is "granted", "denied" or "default".
+    var askPermission: ((_ originKey: String, _ host: String, _ webView: WKWebView, _ reply: @escaping (Bool) -> Void) -> Void)?
+    /// The saved answer for an origin (nil = never asked).
+    var permission: ((_ originKey: String) -> Bool?)?
+    /// Brings the tab or Peek showing `webView` forward.
+    var focus: ((WKWebView) -> Void)?
+
+    private final class Weak { weak var webView: WKWebView?; init(_ w: WKWebView) { webView = w } }
+    private var shown: [String: Weak] = [:]
+
+    /// UNUserNotificationCenter needs an app bundle; a bare `swift run` binary crashes on it.
+    private var center: UNUserNotificationCenter? {
+        Bundle.main.bundleIdentifier == nil || Bundle.main.bundleURL.pathExtension != "app" ? nil : .current()
+    }
+
+    func install(on cfg: WKWebViewConfiguration, permissions: SitePermissions) {
+        var granted: [String: String] = [:]
+        for (origin, a) in permissions.answers { if let v = a[.notifications] { granted[origin] = v ? "granted" : "denied" } }
+        let ucc = cfg.userContentController
+        ucc.addUserScript(WKUserScript(source: Self.script(granted: granted), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        ucc.removeScriptMessageHandler(forName: Self.handlerName, contentWorld: .page)
+        ucc.addScriptMessageHandler(WeakReplyHandler(self), contentWorld: .page, name: Self.handlerName)
+    }
+
+    /// The replacement Notification class. `granted` maps origins to their saved answer.
+    static func script(granted: [String: String]) -> String {
+        let json = (try? String(data: JSONSerialization.data(withJSONObject: granted, options: [.sortedKeys]), encoding: .utf8)) ?? "{}"
+        return """
+        (() => {
+          const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(handlerName);
+          if (!h) return;
+          let perm = (\(json))[location.origin] || 'default';
+          const live = new Map();
+          const fire = (n, type) => { const e = new Event(type, {cancelable: true}); n.dispatchEvent(e);
+            const f = n['on' + type]; if (typeof f === 'function') { try { f.call(n, e); } catch (x) { setTimeout(() => { throw x; }); } } };
+          class Notification extends EventTarget {
+            constructor(title, options = {}) {
+              super();
+              if (arguments.length === 0) throw new TypeError("Failed to construct 'Notification': 1 argument required");
+              Object.assign(this, { title: String(title), body: String(options.body || ''), tag: String(options.tag || ''),
+                icon: String(options.icon || ''), data: options.data === undefined ? null : options.data,
+                silent: !!options.silent, requireInteraction: !!options.requireInteraction, dir: 'auto', lang: '',
+                onclick: null, onshow: null, onclose: null, onerror: null });
+              this._id = Math.random().toString(36).slice(2);
+              if (perm !== 'granted') { setTimeout(() => fire(this, 'error')); return; }
+              live.set(this._id, this);
+              h.postMessage({ type: 'show', id: this._id, title: this.title, body: this.body, tag: this.tag, silent: this.silent })
+                .then(ok => fire(this, ok ? 'show' : 'error'), () => fire(this, 'error'));
+            }
+            close() { if (live.delete(this._id)) { h.postMessage({ type: 'close', id: this._id }).catch(() => {}); fire(this, 'close'); } }
+            static get permission() { return perm; }
+            static get maxActions() { return 0; }
+            static requestPermission(cb) {
+              const p = perm !== 'default' ? Promise.resolve(perm)
+                : h.postMessage({ type: 'request' }).then(r => (perm = r), () => perm);
+              return p.then(r => { if (typeof cb === 'function') cb(r); return r; });
+            }
+          }
+          Object.defineProperty(window, 'Notification', { value: Notification, writable: true, configurable: true });
+          Object.defineProperty(window, '__arcliteNotificationClicked', { value: id => {
+            const n = live.get(id); if (n) { fire(n, 'click'); } }, configurable: false });
+          if (navigator.permissions && navigator.permissions.query) {
+            const q = navigator.permissions.query.bind(navigator.permissions);
+            navigator.permissions.query = d => (d && d.name === 'notifications')
+              ? Promise.resolve({ state: perm === 'default' ? 'prompt' : perm, name: 'notifications', onchange: null,
+                                  addEventListener() {}, removeEventListener() {} })
+              : q(d);
+          }
+        })();
+        """
+    }
+
+    /// Asks macOS for permission to post notifications (once; later calls are no-ops).
+    func requestSystemAuthorization() {
+        guard let center else { return }
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound]) { ok, err in
+            if !ok { Log.write("notifications: macOS permission not given \(err?.localizedDescription ?? "")") }
+        }
+    }
+
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let body = m.body as? [String: Any], let type = body["type"] as? String, let wv = m.webView else {
+            replyHandler(nil, "bad message"); return
+        }
+        let o = m.frameInfo.securityOrigin
+        let key = SitePermissions.origin(scheme: o.protocol, host: o.host, port: o.port)
+        switch type {
+        case "request":
+            guard m.frameInfo.isMainFrame, let askPermission else { replyHandler("denied", nil); return }
+            askPermission(key, o.host, wv) { [weak self] allowed in
+                if allowed { self?.requestSystemAuthorization() }
+                replyHandler(allowed ? "granted" : "denied", nil)
+            }
+        case "show":
+            guard permission?(key) == true, let center, let id = body["id"] as? String else { replyHandler(false, nil); return }
+            center.delegate = self
+            let content = UNMutableNotificationContent()
+            content.title = String((body["title"] as? String ?? "").prefix(200))
+            content.body = String((body["body"] as? String ?? "").prefix(1000))
+            content.subtitle = o.host
+            if (body["silent"] as? Bool) != true { content.sound = .default }
+            content.userInfo = ["id": id]
+            // A tag replaces the site's earlier notification with the same tag, as browsers do.
+            let tag = body["tag"] as? String ?? ""
+            let identifier = tag.isEmpty ? id : "\(key) \(tag)"
+            shown[id] = Weak(wv)
+            if shown.count > 200 { shown = shown.filter { $0.value.webView != nil } }
+            center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { err in
+                DispatchQueue.main.async { replyHandler(err == nil, nil) }
+            }
+        case "close":
+            if let id = body["id"] as? String { center?.removeDeliveredNotifications(withIdentifiers: [id]); shown[id] = nil }
+            replyHandler(nil, nil)
+        default:
+            replyHandler(nil, "unknown message")
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let id = response.notification.request.content.userInfo["id"] as? String ?? ""
+        DispatchQueue.main.async { [weak self] in
+            defer { completionHandler() }
+            guard let self, let wv = self.shown[id]?.webView else { NSApp.activate(ignoringOtherApps: true); return }
+            NSApp.activate(ignoringOtherApps: true)
+            self.focus?(wv)
+            let arg = (try? String(data: JSONSerialization.data(withJSONObject: [id]), encoding: .utf8)) ?? "[]"
+            wv.evaluateJavaScript("window.__arcliteNotificationClicked && window.__arcliteNotificationClicked(...\(arg))", in: nil, in: .page)
+        }
+    }
+}
+
+/// WKUserContentController retains its handlers; this breaks the cycle.
+final class WeakReplyHandler: NSObject, WKScriptMessageHandlerWithReply {
+    weak var target: WKScriptMessageHandlerWithReply?
+    init(_ t: WKScriptMessageHandlerWithReply) { target = t }
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let target else { replyHandler(nil, "gone"); return }
+        target.userContentController(c, didReceive: m, replyHandler: replyHandler)
+    }
+}
