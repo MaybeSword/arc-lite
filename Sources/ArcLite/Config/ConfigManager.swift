@@ -33,6 +33,13 @@ final class ConfigManager {
 
     func observe(_ f: @escaping (Config, Set<String>) -> Void) { observers.append(f) }
 
+    /// The stream holds an unretained pointer to self; it must not outlive it (tests make short-lived managers).
+    deinit {
+        if let s = stream { FSEventStreamStop(s); FSEventStreamInvalidate(s); FSEventStreamRelease(s) }
+        debounce?.cancel()
+        rootRetry?.cancel()
+    }
+
     /// Creates the config file with every option commented out, if it doesn't exist.
     func ensureDefaultFile() {
         let fm = FileManager.default
