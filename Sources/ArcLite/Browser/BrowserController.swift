@@ -25,7 +25,14 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var savedBlockedNoticeShown = false
     private var lifecycleTimer: Timer?
     private var memoryPressure: DispatchSourceMemoryPressure?
-    private var downloadNames: [ObjectIdentifier: String] = [:]
+    /// Destinations of downloads in progress.
+    private var downloadNames: [ObjectIdentifier: URL] = [:]
+    /// The last finished download, for "Show Last Download in Finder".
+    private var lastDownload: URL?
+    /// Popup web views and the tab that opened them, to return there when the popup closes itself.
+    private var popupOpeners: [ObjectIdentifier: UUID] = [:]
+    /// When a Peek page last crashed and was reloaded.
+    private var peekCrashReloads: [ObjectIdentifier: Date] = [:]
     /// Closed Today tabs by Space name, so a reopen never lands in another Space's cookie jar.
     private var closedTabs: [(URL, String)] = []
     private var saveWork: DispatchWorkItem?
@@ -321,6 +328,16 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 self.newFolder(in: self.activeSpace)
             },
         ]
+        if let d = lastDownload {
+            out.append(.init(title: "Show Last Download in Finder", subtitle: d.lastPathComponent, icon: "download") {
+                if FileManager.default.fileExists(atPath: d.path) { NSWorkspace.shared.activateFileViewerSelecting([d]) }
+                else { NSWorkspace.shared.open(d.deletingLastPathComponent()) }
+            })
+        }
+        out.append(.init(title: "Open Downloads Folder", subtitle: "", icon: "download") { [weak self] in
+            guard let self else { return }
+            NSWorkspace.shared.open(self.config.path("downloads-folder") ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0])
+        })
         if let t = activeTab {
             out.append(.init(title: t.pinned ? "Unpin Tab" : "Pin Tab", subtitle: "", icon: "pin") { [weak self] in self?.togglePin(t) })
             out.append(.init(title: "Copy URL", subtitle: "", icon: "link") { [weak self] in self?.perform("copy-url") })
@@ -633,6 +650,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             // A popup shares its opener's controller, so only the last web view using it detaches it.
             MediaTracker.uninstall(from: ucc)
         }
+        if let w = tab.webView { popupOpeners[ObjectIdentifier(w)] = nil }
         tab.webView?.stopLoading()
         tab.webView?.removeFromSuperview()
         tab.webView = nil
@@ -789,6 +807,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             let cfg = WKWebViewConfiguration()
             cfg.websiteDataStore = dataStore(for: space)
             cfg.preferences.isElementFullscreenEnabled = true
+            cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
             userCSS.install(into: cfg.userContentController)
             for l in contentBlocker.lists { cfg.userContentController.add(l) }
             w = WKWebView(frame: .zero, configuration: cfg)
@@ -808,18 +827,21 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func closePeek(in w: BrowserWindow? = nil) {
         guard let wv = (w ?? current).detachPeek() else { return }
         peekSpaces[ObjectIdentifier(wv)] = nil
+        peekCrashReloads[ObjectIdentifier(wv)] = nil
         wv.stopLoading()
         wv.navigationDelegate = nil
         wv.uiDelegate = nil
     }
 
     /// Keeps the Peek page as a new Today tab in its Space.
-    func openPeekAsTab() {
-        guard let wv = current.detachPeek() else { return }
+    @discardableResult
+    func openPeekAsTab(in w: BrowserWindow? = nil) -> Tab? {
+        guard let wv = (w ?? current).detachPeek() else { return nil }
         let sp = peekSpaces.removeValue(forKey: ObjectIdentifier(wv)) ?? activeSpace
         wv.removeFromSuperview()
         let t = openTab(url: wv.url, in: sp, webView: wv)
         if let title = wv.title, !title.isEmpty { t.title = title; rebuildSidebars() }
+        return t
     }
 
     // MARK: Content blocking
@@ -1011,20 +1033,34 @@ extension BrowserController: WKScriptMessageHandler {
 extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        // target=_blank and window.open: a new tab in the same Space (same configuration, same cookies).
+        // target=_blank and window.open: a new tab in the same Space. The web view must be built from
+        // WebKit's configuration so window.opener and postMessage (OAuth/SSO popups) keep working.
         let w = WKWebView(frame: current.content.bounds, configuration: configuration)
-        let source = tab(for: webView)
+        var source = tab(for: webView)
         if let (t, sp) = source, shouldPeek(navigationAction, from: t) {
             showPeek(w, in: sp, url: nil)
             return w
         }
+        // A popup from a Peek page: keep the Peek page as a tab first, or selecting the popup would
+        // close Peek and tear down the opener the popup reports back to.
+        if source == nil, let pw = windows.first(where: { $0.peek?.webView === webView }), openPeekAsTab(in: pw) != nil {
+            source = tab(for: webView)
+        }
+        if let (opener, _) = source { popupOpeners[ObjectIdentifier(w)] = opener.id }
         openTab(url: navigationAction.request.url, in: source?.1 ?? peekSpaces[ObjectIdentifier(webView)] ?? activeSpace, webView: w)
         return w
     }
 
     func webViewDidClose(_ webView: WKWebView) {
-        if let (t, _) = tab(for: webView) { close(t) }
-        else if let w = windows.first(where: { $0.peek?.webView === webView }) { closePeek(in: w) }
+        let openerID = popupOpeners.removeValue(forKey: ObjectIdentifier(webView))
+        if let (t, sp) = tab(for: webView) {
+            let showing = windows.filter { $0.activeTab === t }
+            close(t, remember: false)
+            // A sign-in popup that closes itself returns to the page that opened it.
+            if let id = openerID, let opener = sp.allTabs.first(where: { $0.id == id }) {
+                for w in showing { select(opener, in: w) }
+            }
+        } else if let w = windows.first(where: { $0.peek?.webView === webView }) { closePeek(in: w) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -1040,17 +1076,33 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(webView, error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(webView, error) }
 
+    private func isPeek(_ webView: WKWebView) -> Bool { windows.contains { $0.peek?.webView === webView } }
+
     private func loadFailed(_ webView: WKWebView, _ error: Error) {
         let e = error as NSError
+        // Cancelled, "frame load interrupted" (a download or external app took over).
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
-        if let t = tab(for: webView)?.0, windows.contains(where: { $0.activeTab === t }) { showNotice(e.localizedDescription) }
+        let visible = isPeek(webView) || tab(for: webView).map { t in windows.contains { $0.activeTab === t.0 } } == true
+        if visible { showNotice(e.localizedDescription) }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if isPeek(webView) {
+            Log.write("page process ended in Peek: \(webView.url?.host ?? "?")")
+            let key = ObjectIdentifier(webView)
+            if let last = peekCrashReloads[key], Date().timeIntervalSince(last) < 30 {
+                showNotice("This page keeps crashing. Press Escape to close it, or reload to try again.")
+                return
+            }
+            peekCrashReloads[key] = Date()
+            webView.reload()
+            return
+        }
         guard let (t, _) = tab(for: webView) else { return }
         Log.write("page process ended: \(t.url?.host ?? "?")")
-        // A background tab would otherwise show a blank page when selected: drop it so it reloads then.
-        guard webView.window != nil else { destroy(t); rebuildSidebars(); return }
+        // A background tab would otherwise show a blank page when selected: drop it so it reloads then
+        // (keeping its back/forward history).
+        guard webView.window != nil else { unload(t); rebuildSidebars(); return }
         if let last = t.lastCrashReload, Date().timeIntervalSince(last) < 30 {
             showNotice("This page keeps crashing. Reload it when you want to try again.")
             return
@@ -1080,7 +1132,10 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             decisionHandler(.cancel)
             // A clicked link opens its app directly; anything else (redirects, scripts, iframes) asks first,
             // so a page cannot launch apps on its own.
-            if navigationAction.navigationType == .linkActivated { NSWorkspace.shared.open(u) } else { confirmOpenExternal(u, from: webView) }
+            if navigationAction.navigationType == .linkActivated {
+                if NSWorkspace.shared.urlForApplication(toOpen: u) == nil { showNotice("No app on this Mac opens \(u.scheme ?? "") links") }
+                else { NSWorkspace.shared.open(u) }
+            } else { confirmOpenExternal(u, from: webView) }
             return
         }
         decisionHandler(.allow)
@@ -1098,15 +1153,22 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
-        let attachment = navigationResponse.isForMainFrame && disposition.lowercased().hasPrefix("attachment")
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        let attachment = navigationResponse.isForMainFrame && NavigationPolicy.isAttachment(disposition)
         decisionHandler(navigationResponse.canShowMIMEType && !attachment ? .allow : .download)
     }
 
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+        closeIfDownloadOnly(webView)
+    }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
-        // A Today tab opened only to download a file would stay blank and download again on relaunch.
+        closeIfDownloadOnly(webView)
+    }
+
+    /// A Today tab opened only to download a file would stay blank and download again on relaunch.
+    private func closeIfDownloadOnly(_ webView: WKWebView) {
         if webView.backForwardList.currentItem == nil, let (t, _) = tab(for: webView), !t.pinned { close(t, remember: false) }
     }
 
@@ -1114,40 +1176,152 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
                   completionHandler: @escaping (URL?) -> Void) {
         let dir = config.path("downloads-folder") ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        // The server picks the name: keep it a plain file name inside `dir` (no "/", "..", or hidden dotfile).
-        var name = suggestedFilename.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        while name.hasPrefix(".") { name.removeFirst() }
-        if name.isEmpty { name = "download" }
-        var dest = dir.appendingPathComponent(name)
-        var n = 1
-        let base = dest.deletingPathExtension().lastPathComponent, ext = dest.pathExtension
-        while FileManager.default.fileExists(atPath: dest.path) {
-            n += 1
-            dest = dir.appendingPathComponent("\(base) \(n)" + (ext.isEmpty ? "" : ".\(ext)"))
+        // Names of downloads still in progress count as taken too, so two at once don't collide.
+        let reserved = Set(downloadNames.values.map(\.path))
+        let dest = NavigationPolicy.downloadDestination(suggested: suggestedFilename, in: dir) {
+            reserved.contains($0.path) || FileManager.default.fileExists(atPath: $0.path)
         }
         showNotice("Downloading \(dest.lastPathComponent)…")
-        downloadNames[ObjectIdentifier(download)] = dest.lastPathComponent
+        downloadNames[ObjectIdentifier(download)] = dest
         completionHandler(dest)
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        let name = downloadNames.removeValue(forKey: ObjectIdentifier(download)) ?? "file"
-        showNotice("Downloaded \(name)")
-        Log.write("download: finished \(name)")
+        guard let dest = downloadNames.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        lastDownload = dest
+        showNotice("Downloaded \(dest.lastPathComponent). Open the command bar to show it in Finder")
+        // Bounces the Downloads stack in the Dock, like Safari.
+        DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: dest.path)
+        Log.write("download: finished \(dest.lastPathComponent)")
     }
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) { showNotice("Download failed: \(error.localizedDescription)") }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        let dest = downloadNames.removeValue(forKey: ObjectIdentifier(download))
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        showNotice("Download failed\(dest.map { " (\($0.lastPathComponent))" } ?? ""): \(error.localizedDescription)")
+    }
+
+    func download(_ download: WKDownload, didReceive challenge: URLAuthenticationChallenge,
+                  completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        answer(challenge, in: download.webView?.window ?? window, completionHandler: completionHandler)
+    }
+
+    // MARK: Authentication
+
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        answer(challenge, in: webView.window ?? window, completionHandler: completionHandler)
+    }
+
+    /// Password challenges (Basic, Digest, NTLM) get a sign-in sheet, client certificates a picker.
+    /// Server trust is left to WebKit, which rejects bad certificates with no way to click past them.
+    private func answer(_ challenge: URLAuthenticationChallenge, in window: NSWindow,
+                        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        switch challenge.protectionSpace.authenticationMethod {
+        case NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM:
+            askForPassword(challenge, in: window, completionHandler: completionHandler)
+        case NSURLAuthenticationMethodClientCertificate:
+            chooseClientCertificate(challenge, in: window, completionHandler: completionHandler)
+        default:
+            completionHandler(.performDefaultHandling, nil)
+        }
+    }
+
+    private func askForPassword(_ challenge: URLAuthenticationChallenge, in window: NSWindow,
+                                completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        let a = NSAlert()
+        a.messageText = "Sign in to \(space.host)"
+        var info: [String] = []
+        if let realm = space.realm, !realm.isEmpty { info.append("The site says: “\(realm)”") }
+        if !space.receivesCredentialSecurely { info.append("Your password will be sent unencrypted.") }
+        if challenge.previousFailureCount > 0 { info.append("The user name or password was not accepted.") }
+        a.informativeText = info.joined(separator: "\n")
+        a.addButton(withTitle: "Sign In"); a.addButton(withTitle: "Cancel")
+        let user = NSTextField(frame: NSRect(x: 0, y: 30, width: 260, height: 24))
+        user.placeholderString = "User name"
+        user.stringValue = challenge.proposedCredential?.user ?? ""
+        let pass = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        pass.placeholderString = "Password"
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 54))
+        box.addSubview(user); box.addSubview(pass)
+        a.accessoryView = box
+        a.window.initialFirstResponder = user.stringValue.isEmpty ? user : pass
+        user.nextKeyView = pass; pass.nextKeyView = user
+        a.beginSheetModal(for: window) { r in
+            guard r == .alertFirstButtonReturn else { completionHandler(.performDefaultHandling, nil); return }
+            completionHandler(.useCredential, URLCredential(user: user.stringValue, password: pass.stringValue, persistence: .forSession))
+        }
+    }
+
+    private func chooseClientCertificate(_ challenge: URLAuthenticationChallenge, in window: NSWindow,
+                                         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        var query: [String: Any] = [kSecClass as String: kSecClassIdentity, kSecReturnRef as String: true,
+                                    kSecMatchLimit as String: kSecMatchLimitAll]
+        if let issuers = challenge.protectionSpace.distinguishedNames, !issuers.isEmpty { query[kSecMatchIssuers as String] = issuers }
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let found = out as? [SecIdentity], !found.isEmpty else {
+            completionHandler(.performDefaultHandling, nil); return
+        }
+        let names = found.map { id -> String in
+            var cert: SecCertificate?
+            SecIdentityCopyCertificate(id, &cert)
+            return cert.flatMap { SecCertificateCopySubjectSummary($0) as String? } ?? "Certificate"
+        }
+        let a = NSAlert()
+        a.messageText = "\(challenge.protectionSpace.host) asks for a certificate"
+        a.informativeText = "Choose a certificate to identify yourself to this site."
+        a.addButton(withTitle: "Continue"); a.addButton(withTitle: "Cancel")
+        let pop = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 26), pullsDown: false)
+        pop.addItems(withTitles: names)
+        a.accessoryView = pop
+        a.beginSheetModal(for: window) { r in
+            guard r == .alertFirstButtonReturn else { completionHandler(.cancelAuthenticationChallenge, nil); return }
+            completionHandler(.useCredential, URLCredential(identity: found[pop.indexOfSelectedItem], certificates: nil, persistence: .forSession))
+        }
+    }
+
+    // MARK: JavaScript panels
+
+    private func dialogAlert(_ message: String, frame: WKFrameInfo) -> NSAlert {
+        let a = NSAlert()
+        a.messageText = NavigationPolicy.dialogTitle(host: frame.securityOrigin.host)
+        a.informativeText = message
+        return a
+    }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping () -> Void) {
-        let a = NSAlert(); a.messageText = message
-        a.beginSheetModal(for: webView.window ?? window) { _ in completionHandler() }
+        dialogAlert(message, frame: frame).beginSheetModal(for: webView.window ?? window) { _ in completionHandler() }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (Bool) -> Void) {
-        let a = NSAlert(); a.messageText = message
+        let a = dialogAlert(message, frame: frame)
         a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: webView.window ?? window) { completionHandler($0 == .alertFirstButtonReturn) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let a = dialogAlert(prompt, frame: frame)
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.stringValue = defaultText ?? ""
+        a.accessoryView = field
+        a.window.initialFirstResponder = field
+        a.beginSheetModal(for: webView.window ?? window) { completionHandler($0 == .alertFirstButtonReturn ? field.stringValue : nil) }
+    }
+
+    /// "Leave this page?" for pages with unsaved changes, when they are navigated away or reloaded.
+    /// WebKit only calls this through its private UI delegate selector; without it the page just leaves.
+    @objc(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:)
+    func webViewRunBeforeUnload(_ webView: WKWebView, message: String, initiatedByFrame frame: WKFrameInfo,
+                                completionHandler: @escaping (Bool) -> Void) {
+        let a = NSAlert()
+        a.messageText = "Leave this page?"
+        a.informativeText = "\(frame.securityOrigin.host.isEmpty ? "This page" : frame.securityOrigin.host) may have changes that aren't saved."
+        a.addButton(withTitle: "Leave"); a.addButton(withTitle: "Stay")
         a.beginSheetModal(for: webView.window ?? window) { completionHandler($0 == .alertFirstButtonReturn) }
     }
 
@@ -1155,7 +1329,9 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
                  completionHandler: @escaping ([URL]?) -> Void) {
         let p = NSOpenPanel()
         p.allowsMultipleSelection = parameters.allowsMultipleSelection
+        // <input webkitdirectory> picks folders only.
         p.canChooseDirectories = parameters.allowsDirectories
+        p.canChooseFiles = !parameters.allowsDirectories
         p.beginSheetModal(for: webView.window ?? window) { completionHandler($0 == .OK ? p.urls : nil) }
     }
 }
