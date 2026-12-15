@@ -107,7 +107,7 @@ If one of these ever shows up in a profile as a real cost, the converter is the 
 
 - Engine patches come with macOS and Safari updates, the same WebKit Safari uses. Keeping macOS
   current keeps ArcLite current.
-- Bad TLS certificates are rejected (no challenge handler, so WebKit's default applies) and there
+- Bad TLS certificates are rejected (the challenge handler leaves server trust to WebKit) and there
   is no way to click past them.
 - Fraudulent site warnings and HTTPS upgrades for known hosts are on (WebKit defaults, checked).
 - Downloads get the quarantine flag from WebKit's network process, so Gatekeeper checks them.
