@@ -13,6 +13,8 @@ final class SidebarView: NSView {
     private let scroll = NSScrollView()
     private let list = FlippedStack()
     private let switcher = NSStackView()
+    /// Scrolls the switcher sideways when there are more Spaces than fit.
+    private let switcherScroll = NSScrollView()
     private var sidebarButton: ToolbarButton!
     private var backButton: ToolbarButton!
     private var forwardButton: ToolbarButton!
@@ -79,8 +81,14 @@ final class SidebarView: NSView {
 
         switcher.orientation = .horizontal
         switcher.spacing = 6
+        switcherScroll.drawsBackground = false
+        switcherScroll.hasHorizontalScroller = false
+        switcherScroll.hasVerticalScroller = false
+        switcherScroll.verticalScrollElasticity = .none
+        switcherScroll.automaticallyAdjustsContentInsets = false
+        switcherScroll.documentView = switcher
 
-        for v in [leftGroup!, navGroup!, addressBar, spaceTitle, scroll, switcher] as [NSView] { addSubview(v) }
+        for v in [leftGroup!, navGroup!, addressBar, spaceTitle, scroll, switcherScroll] as [NSView] { addSubview(v) }
         list.addSubview(dropLine)
         NSLayoutConstraint.activate([
             list.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
@@ -117,7 +125,13 @@ final class SidebarView: NSView {
         y = spaceTitle.frame.maxY + (pad * 0.6).rounded()
         let bottom = bounds.height - pad - h
         let sw = switcher.fittingSize.width
-        switcher.frame = NSRect(x: ((w - sw) / 2).rounded(), y: bottom, width: sw, height: h)
+        let vw = min(sw, max(0, w - pad))
+        switcherScroll.frame = NSRect(x: ((w - vw) / 2).rounded(), y: bottom, width: vw, height: h)
+        switcher.frame = NSRect(x: 0, y: 0, width: sw, height: h)
+        if sw > vw, let b = switcher.arrangedSubviews.first(where: { ($0 as? SpaceButton)?.tag == host.spaceIndex }) {
+            switcher.layoutSubtreeIfNeeded()
+            b.scrollToVisible(b.bounds.insetBy(dx: -8, dy: 0))
+        }
         scroll.frame = NSRect(x: pad / 2, y: y, width: w - pad, height: max(0, bottom - pad / 2 - y))
     }
 
@@ -700,6 +714,7 @@ final class TabRow: DraggableRow {
         let m = NSMenu()
         m.addItem(withTitle: tab.pinned ? "Unpin" : "Pin", action: #selector(togglePin), keyEquivalent: "").target = self
         m.addItem(withTitle: "Copy Link", action: #selector(copyLink), keyEquivalent: "").target = self
+        if tab.url != nil { m.addItem(withTitle: "Duplicate", action: #selector(duplicate), keyEquivalent: "").target = self }
         if tab.webView != nil {
             m.addItem(withTitle: "Unload from Memory", action: #selector(unload), keyEquivalent: "").target = self
         }
@@ -739,6 +754,7 @@ final class TabRow: DraggableRow {
         NSPasteboard.general.setString(tab.url?.absoluteString ?? "", forType: .string)
     }
     @objc private func unload() { browser.discard(tab) }
+    @objc private func duplicate() { if let space, let u = tab.url { browser.openTab(url: u, in: space) } }
     @objc private func addToNewFolder() { if let space { browser.newFolder(in: space, holding: tab.id) } }
     @objc private func moveToFolder(_ sender: NSMenuItem) {
         guard let space else { return }

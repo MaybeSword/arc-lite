@@ -786,6 +786,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         w.navigationDelegate = self
         w.uiDelegate = self
         w.allowsBackForwardNavigationGestures = true
+        w.allowsMagnification = true
         w.isInspectable = config.bool("developer-extras")
         let ua = config.string("user-agent")
         if !ua.isEmpty { w.customUserAgent = ua }
