@@ -19,8 +19,7 @@ final class ArcImportTests: XCTestCase {
         var added = 0
         for sp in imported {
             let root = model[sp.spec.name]!
-            var have = Set(root.tabs.compactMap(\.pinnedURL))
-            added += ArcImport.merge(sp.pinned, into: root, pinnedURLs: &have)
+            added += ArcImport.merge(sp.pinned, into: root, index: ArcImport.MergeIndex(root: root))
         }
         return (new.count, added)
     }
@@ -39,7 +38,7 @@ final class ArcImportTests: XCTestCase {
                                  .tab(.init(title: "A2", url: u("https://example.com/a2")))]),
             .tab(.init(title: "Home", url: u("https://example.org/"))),
         ])
-        // Unpinned (Today) tabs are not imported; everything pinned and every favourite is.
+        // Today tabs are separate; everything pinned and every favourite is.
         let sidebar = try ArcImporter.read(contentsOf: fixture("normal"))
         XCTAssertEqual(sidebar.spaces[0].unpinnedTabCount, 2)
         let favURLs = Set(sidebar.favoritesByProfile.values.joined().flatMap(\.flattenedTabs).map(\.url))
@@ -53,7 +52,7 @@ final class ArcImportTests: XCTestCase {
         var seen = Set<String>()
         for (arc, imported) in zip(sidebar.spaces, sp) {
             let first = seen.insert(arc.profile ?? "default").inserted && !arc.favorites.isEmpty
-            guard case .folder(let name, let items)? = imported.pinned.first, name == "Favorites" else {
+            guard case .folder(let name, let items, _)? = imported.pinned.first, name == "Favorites" else {
                 XCTAssertFalse(first, "\(arc.title) should start with Favorites"); continue
             }
             XCTAssertTrue(first, "\(arc.title) got favourites a second time")

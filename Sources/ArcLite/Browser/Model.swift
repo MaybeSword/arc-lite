@@ -51,7 +51,7 @@ struct SpaceSpec: Codable, Equatable {
 }
 
 final class Tab {
-    let id = UUID()
+    let id: UUID
     var url: URL?
     var title: String
     var pinned: Bool
@@ -74,8 +74,12 @@ final class Tab {
     /// from reloading forever.
     var lastCrashReload: Date?
     var observations: [NSKeyValueObservation] = []
+    /// The Arc item this tab was imported from, so a later import recognizes it (see ArcImport.merge).
+    var arcID: String?
+    var customTitle: String?
 
-    init(url: URL?, title: String = "", pinned: Bool = false, lastActive: Date = Date()) {
+    init(url: URL?, title: String = "", pinned: Bool = false, lastActive: Date = Date(), id: UUID = UUID()) {
+        self.id = id
         self.url = url
         self.title = title
         self.pinned = pinned
@@ -84,6 +88,7 @@ final class Tab {
     }
 
     var displayTitle: String {
+        if let customTitle, !customTitle.isEmpty { return customTitle }
         if !title.isEmpty { return title }
         return url?.host ?? url?.absoluteString ?? "New Tab"
     }
@@ -94,6 +99,8 @@ final class Space {
     /// Pinned tabs and folders.
     let root = Folder(name: "")
     var today: [Tab] = []
+    var arcSpaceID: String?
+    var importedToday: Set<String> = []
     var activeTabID: UUID?
     /// Identity of this Space's website data store. Kept in state.json, so renaming the Space keeps
     /// its logins and cookies.
@@ -109,7 +116,7 @@ final class Space {
 
 /// What is saved between launches (~/Library/Application Support/ArcLite/state.json).
 struct SavedState: Codable {
-    struct SavedTab: Codable, Equatable { var url: String; var title: String; var pinnedURL: String?; var lastActive: Date?; var folder: String? }
+    struct SavedTab: Codable, Equatable { var url: String; var title: String; var pinnedURL: String?; var lastActive: Date?; var folder: String?; var arcID: String? = nil; var tabID: UUID? = nil; var customTitle: String? = nil }
     /// `pinned` is flat with "Outer / Inner" folder names, so older builds can still read the file;
     /// `pinnedTree` keeps the real folder tree, empty and collapsed folders included.
     struct SavedSpace: Codable {
@@ -117,6 +124,8 @@ struct SavedState: Codable {
         var today: [SavedTab]
         var activeIndex: Int?
         var pinnedTree: [SavedNode]? = nil
+        var arcSpaceID: String?
+        var importedToday: Set<String>?
 
         init(pinned: [SavedTab], today: [SavedTab], activeIndex: Int?, pinnedTree: [SavedNode]? = nil) {
             self.pinned = pinned; self.today = today; self.activeIndex = activeIndex; self.pinnedTree = pinnedTree
@@ -127,6 +136,8 @@ struct SavedState: Codable {
             pinned = try c.decodeIfPresent([SavedTab].self, forKey: .pinned) ?? []
             today = try c.decodeIfPresent([SavedTab].self, forKey: .today) ?? []
             activeIndex = try c.decodeIfPresent(Int.self, forKey: .activeIndex)
+            arcSpaceID = try c.decodeIfPresent(String.self, forKey: .arcSpaceID)
+            importedToday = try c.decodeIfPresent(Set<String>.self, forKey: .importedToday)
             pinnedTree = try c.decodeIfPresent([SavedNode].self, forKey: .pinnedTree)
         }
 
@@ -151,6 +162,14 @@ struct SavedState: Codable {
         var frame: String
         var space: String?
         var selected: Int?
+        var selectedID: UUID? = nil
+
+        /// Older sessions saved just an index. Never fall back to it if a known tab disappeared.
+        func selection(in ids: [UUID]) -> UUID? {
+            if let selectedID { return ids.contains(selectedID) ? selectedID : nil }
+            guard let selected, ids.indices.contains(selected) else { return nil }
+            return ids[selected]
+        }
     }
 
     /// Bumped when the format changes in a way older builds would lose data from.
@@ -166,6 +185,7 @@ struct SavedState: Codable {
     /// Space names in sidebar order at the last save, to recognize a Space renamed in the config.
     var spaceOrder: [String]?
     /// Open windows, the main one first.
+    var recentlyClosed: ClosedStacks?
     var windows: [SavedWindow] = []
     /// Set when state.json exists but could neither be read nor copied aside: saving would replace
     /// the user's only copy with an empty session, so this run never writes it. Not saved.
@@ -173,7 +193,7 @@ struct SavedState: Codable {
     /// state.json could not be read and this session came from state.json.bak. Not saved.
     var restoredFromBackup = false
 
-    private enum CodingKeys: String, CodingKey { case version, spaces, activeSpace, extraSpaces, storeIDs, spaceOrder, windows }
+    private enum CodingKeys: String, CodingKey { case version, spaces, activeSpace, extraSpaces, storeIDs, spaceOrder, windows, recentlyClosed }
 
     init() {}
 
@@ -187,6 +207,7 @@ struct SavedState: Codable {
         extraSpaces = try c.decodeIfPresent([SpaceSpec].self, forKey: .extraSpaces) ?? []
         storeIDs = try c.decodeIfPresent([String: UUID].self, forKey: .storeIDs) ?? [:]
         spaceOrder = try c.decodeIfPresent([String].self, forKey: .spaceOrder)
+        recentlyClosed = try? c.decode(ClosedStacks.self, forKey: .recentlyClosed)
         windows = try c.decodeIfPresent([SavedWindow].self, forKey: .windows) ?? []
     }
 
@@ -194,19 +215,24 @@ struct SavedState: Codable {
     /// and remembered the first time.
     mutating func storeID(for name: String) -> UUID {
         if let id = storeIDs[name] { return id }
-        let id = SpaceSpec(name: name, colorHex: nil, icon: "").dataStoreID
+        let legacy = SpaceSpec(name: name, colorHex: nil, icon: "").dataStoreID
+        // A previous owner of this name may still use the legacy store after a rename.
+        let id = storeIDs.values.contains(legacy) ? UUID() : legacy
         storeIDs[name] = id
         return id
     }
 
     /// A Space renamed in the config: its tabs, store id and window references move to the new name.
-    mutating func renameSpace(from old: String, to new: String) {
+    @discardableResult
+    mutating func renameSpace(from old: String, to new: String) -> Bool {
+        guard old != new, spaces[new] == nil, storeIDs[new] == nil else { return false }
         if let s = spaces.removeValue(forKey: old) { spaces[new] = s }
         storeIDs[new] = storeID(for: old)
         storeIDs[old] = nil
         if activeSpace == old { activeSpace = new }
         spaceOrder = spaceOrder?.map { $0 == old ? new : $0 }
         for i in windows.indices where windows[i].space == old { windows[i].space = new }
+        return true
     }
 
     /// One name gone and one new name: the Space was renamed (typing in the config, or an edit
@@ -220,8 +246,13 @@ struct SavedState: Codable {
     /// Where the session, history and archive live. With --config, beside that config, so test runs
     /// never touch the real ones.
     static var directory: URL {
-        let dir = ConfigManager.overridePath != nil ? ConfigManager.configDirectory
-            : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ArcLite")
+        let dir: URL
+        if let profile = SpaceSpec.sharedStoreID {
+            // Two override files in the same folder must never share a saved store mapping.
+            dir = ConfigManager.configDirectory.appendingPathComponent(".arclite-\(profile.uuidString)")
+        } else {
+            dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ArcLite")
+        }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

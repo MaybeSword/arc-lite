@@ -76,7 +76,7 @@ enum Schema {
         "next-space", "previous-space", "goto-space:N", "goto-tab:N", "last-tab", "pin-tab", "reload-config", "open-config", "open-settings",
         "zoom-in", "zoom-out", "zoom-reset", "copy-url", "import-arc", "find",
         "find-next", "find-previous", "print", "web-inspector", "view-source",
-        "new-window", "new-folder", "reopen-closed-window",
+        "downloads", "new-window", "new-folder", "reopen-closed-window",
         "unbind",
     ]
 
@@ -299,7 +299,7 @@ enum Schema {
         // Keybinds
         OptionDef(key: "keybind", kind: .custom("mods+key=action", validateKeybind),
                   defaults: [
-                      "cmd+t=new-tab", "cmd+w=close-tab", "cmd+shift+t=reopen-closed-tab",
+                      "cmd+shift+j=downloads", "cmd+t=new-tab", "cmd+w=close-tab", "cmd+shift+t=reopen-closed-tab",
                       "cmd+r=reload", "cmd+shift+r=hard-reload", "cmd+[=back", "cmd+]=forward",
                       "cmd+l=focus-address", "cmd+k=command-bar", "cmd+s=toggle-sidebar",
                       "ctrl+tab=next-tab", "ctrl+shift+tab=previous-tab",
@@ -341,6 +341,8 @@ enum Schema {
                   description: "Custom user agent. Empty = Safari's. Applies to new tabs.", category: "Pages"),
         OptionDef(key: "developer-extras", kind: .bool, defaults: ["true"],
                   description: "Allow Inspect Element (right-click a page).", category: "Pages"),
+        OptionDef(key: "popup-windows", kind: .bool, defaults: ["true"],
+                  description: "Open sized popups in separate windows for sign-in and payment flows.", category: "Pages"),
         OptionDef(key: "downloads-folder", kind: .path, defaults: ["~/Downloads"],
                   description: "Where downloads are saved.", category: "Pages"),
     ]

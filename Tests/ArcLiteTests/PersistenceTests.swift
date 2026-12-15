@@ -124,6 +124,67 @@ final class PersistenceTests: XCTestCase {
         XCTAssertNotEqual(id, SpaceSpec(name: "Job", colorHex: nil, icon: "").dataStoreID)
     }
 
+    func testNameReuseDoesNotShareStore() {
+        var s = state("Work", url: "https://work.example/")
+        let original = s.storeID(for: "Work")
+        XCTAssertTrue(s.renameSpace(from: "Work", to: "Job"))
+        let replacement = s.storeID(for: "Work")
+        XCTAssertNotEqual(replacement, original)
+        XCTAssertTrue(s.save(to: file))
+        var restored = SavedState.load(from: file).state
+        XCTAssertEqual(restored.storeID(for: "Job"), original)
+        XCTAssertEqual(restored.storeID(for: "Work"), replacement)
+    }
+
+    func testRenameRejectsPreviouslySavedDestination() {
+        var s = state("School", url: "https://school.example/")
+        let original = s.storeID(for: "Work")
+        XCTAssertFalse(s.renameSpace(from: "Work", to: "School"))
+        XCTAssertEqual(s.spaces["School"]?.today.first?.url, "https://school.example/")
+        XCTAssertEqual(s.storeID(for: "Work"), original)
+        XCTAssertFalse(s.renameSpace(from: "School", to: "Work"))
+        XCTAssertNotNil(s.spaces["School"])
+    }
+
+    func testConfigOverridesInSameFolderAreIndependent() {
+        let first = SavedState.directory
+        var s = SavedState()
+        let firstStore = s.storeID(for: "Work")
+        XCTAssertTrue(s.save())
+        ConfigManager.overridePath = dir.appendingPathComponent("another-config")
+        XCTAssertNotEqual(first, SavedState.directory)
+        var other = SavedState.load()
+        XCTAssertNotEqual(firstStore, other.storeID(for: "Work"))
+    }
+
+    func testClearDrainsQueuedWritesAndRemovesBackup() throws {
+        let hf = dir.appendingPathComponent("history.json")
+        let af = dir.appendingPathComponent("archive.json")
+        let h = HistoryStore(file: hf)
+        let a = ArchiveStore(file: af)
+        let url = URL(string: "https://clear.example/")!
+        h.record(url: url, title: "Example", space: "Space")
+        h.saveNow(sync: true)
+        h.saveNow()
+        a.add(url: url, title: "Example", space: "Space", auto: false)
+        a.save()
+        XCTAssertTrue(h.clear())
+        XCTAssertTrue(a.clear())
+        for f in [hf, af] {
+            XCTAssertEqual(try Data(contentsOf: f), Data("[]".utf8))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: SafeFile.backupURL(f).path))
+            try FileManager.default.removeItem(at: f)
+        }
+        XCTAssertTrue(HistoryStore(file: hf).entries.isEmpty)
+        XCTAssertTrue(ArchiveStore(file: af).tabs.isEmpty)
+    }
+
+    func testFailedAutoArchiveDoesNotConsumeTab() {
+        let a = ArchiveStore(file: dir.appendingPathComponent("missing/archive.json"))
+        XCTAssertFalse(a.add(url: URL(string: "https://example.com")!, title: "A", space: "S", auto: true))
+        XCTAssertTrue(a.tabs.isEmpty)
+    }
+
     func testDetectRename() {
         XCTAssertEqual(SavedState.detectRename(old: ["A", "Work"], new: ["A", "Job"])?.to, "Job")
         XCTAssertEqual(SavedState.detectRename(old: ["A", "Work"], new: ["A", "Job"])?.from, "Work")
@@ -132,6 +193,17 @@ final class PersistenceTests: XCTestCase {
         XCTAssertNil(SavedState.detectRename(old: ["A", "B"], new: ["A"]), "a removed Space is not a rename")
         XCTAssertNil(SavedState.detectRename(old: ["A", "B"], new: ["C", "D"]))
         XCTAssertNil(SavedState.detectRename(old: [], new: ["A"]))
+    }
+
+    func testWindowSelectionSurvivesTabReordering() {
+        let a = UUID(), b = UUID(), c = UUID()
+        var w = SavedState.SavedWindow(frame: "", space: "Work", selected: 1, selectedID: b)
+        XCTAssertEqual(w.selection(in: [b, c]), b)
+        XCTAssertNil(w.selection(in: [a, c]))
+        w.selectedID = nil
+        XCTAssertEqual(w.selection(in: [a, b, c]), b)
+        w.selected = nil
+        XCTAssertNil(w.selection(in: [a, b, c]))
     }
 
     func testWindowsRoundTrip() {
@@ -183,6 +255,8 @@ final class PersistenceTests: XCTestCase {
         let store = HistoryStore(file: nil)
         store.record(url: URL(string: "https://a.example/")!, title: "A", space: "S")
         store.recording = false
+        store.updateTitle(url: URL(string: "https://a.example/")!, space: "S", title: "Private")
+        XCTAssertEqual(store.entries.first?.title, "A")
         store.prune()
         store.record(url: URL(string: "https://b.example/")!, title: "B", space: "S")
         XCTAssertEqual(store.entries.map(\.url), ["https://a.example/"])

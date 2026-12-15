@@ -2,6 +2,7 @@ import AppKit
 // Palette, PaletteExtractor and Contrast live in ArcLitePalette; re-exported so every ArcLite file sees them.
 @_exported import ArcLitePalette
 import QuickLookThumbnailing
+import AVFoundation
 import UniformTypeIdentifiers
 
 /// The colors the UI draws with, after applying every priority rule (see docs/config.md).
@@ -165,15 +166,17 @@ final class WallpaperWatcher {
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return nil }
         if isDir.boolValue {
-            let items = (try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.contentTypeKey, .isRegularFileKey],
-                                                     options: [.skipsHiddenFiles])) ?? []
-            return items
-                .filter { u in
-                    let v = try? u.resourceValues(forKeys: [.contentTypeKey, .isRegularFileKey])
-                    return v?.isRegularFile == true && (v?.contentType?.conforms(to: .image) ?? false)
+            // Directory metadata may be unavailable when Launch Services is offline.
+            let names = (try? fm.contentsOfDirectory(atPath: url.path)) ?? []
+            return names.filter { !$0.hasPrefix(".") }
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                .lazy.map { url.appendingPathComponent($0) }
+                .first { file in
+                    guard let attrs = try? fm.attributesOfItem(atPath: file.path),
+                          attrs[.type] as? FileAttributeType == .typeRegular else { return false }
+                    guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return false }
+                    return CGImageSourceGetCount(source) > 0
                 }
-                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-                .first
         }
         if url.pathExtension.lowercased() == "madesktop" {
             guard let data = try? Data(contentsOf: url),
@@ -198,7 +201,17 @@ final class WallpaperWatcher {
         let req = QLThumbnailGenerator.Request(fileAt: file, size: CGSize(width: 256, height: 256), scale: 1, representationTypes: .thumbnail)
         QLThumbnailGenerator.shared.generateBestRepresentation(for: req) { rep, _ in
             let img = rep?.type == .thumbnail ? rep?.cgImage : nil
-            DispatchQueue.main.async { completion(img) }
+            if img == nil, ["mov", "m4v", "mp4"].contains(file.pathExtension.lowercased()) {
+                Task {
+                    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: file))
+                    generator.maximumSize = CGSize(width: 256, height: 256)
+                    generator.appliesPreferredTrackTransform = true
+                    let frame = try? await generator.image(at: .zero).image
+                    await MainActor.run { completion(frame) }
+                }
+            } else {
+                DispatchQueue.main.async { completion(img) }
+            }
         }
     }
 }

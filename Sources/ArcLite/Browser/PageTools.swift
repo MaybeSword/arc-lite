@@ -20,7 +20,10 @@ final class PageToolsState {
         zoom = JSONFile.load(ZoomMemory.self, from: zoomFile) ?? ZoomMemory()
     }
 
-    func savePermissions() { JSONFile.save(permissions.persistentPart, to: permissionsFile) }
+    func savePermissions() {
+        JSONFile.save(permissions.persistentPart, to: permissionsFile)
+        notifications.updatePermissions(permissions)
+    }
     func saveZoom() { JSONFile.save(zoom, to: zoomFile) }
 
     /// Runs `ask` when no other prompt is showing; it calls its argument when the user answered.
@@ -59,7 +62,7 @@ extension BrowserController {
 
     /// Page tool actions; false when `action` is not one of them.
     func performPageTool(_ action: String) -> Bool {
-        let wv = activeTab?.webView ?? current.peek?.webView
+        let wv = current.peek?.webView ?? activeTab?.webView
         switch action {
         case "zoom-in", "zoom-out":
             guard let wv else { return true }
@@ -92,7 +95,7 @@ extension BrowserController {
     }
 
     func find(_ q: String, backwards: Bool) {
-        guard let wv = activeTab?.webView, !q.isEmpty else { return }
+        guard let wv = current.peek?.webView ?? activeTab?.webView, !q.isEmpty else { return }
         pageTools.lastFind = q
         let cfg = WKFindConfiguration()
         cfg.wraps = true
@@ -168,15 +171,16 @@ extension BrowserController {
     /// Asks the user (once per origin and kind per session) and reports the answer.
     func askPermission(_ kinds: [SitePermission], origin: WKSecurityOrigin, in webView: WKWebView,
                        decide: @escaping (Bool) -> Void) {
-        let key = SitePermissions.origin(scheme: origin.protocol, host: origin.host, port: origin.port)
+        guard let key = SitePermissions.origin(scheme: origin.protocol, host: origin.host, port: origin.port) else { decide(false); return }
         askPermission(kinds, originKey: key, host: origin.host, in: webView, decide: decide)
     }
 
     func askPermission(_ kinds: [SitePermission], originKey key: String, host: String, in webView: WKWebView,
                        decide: @escaping (Bool) -> Void) {
+        guard webView.url.flatMap(SitePermissions.origin(of:)) == key else { decide(false); return }
         if let d = pageTools.permissions.decision(for: key, kinds) { decide(d); return }
         pageTools.enqueue { [weak self, weak webView] done in
-            guard let self, let webView else { decide(false); done(); return }
+            guard let self, let webView, webView.url.flatMap(SitePermissions.origin(of:)) == key else { decide(false); done(); return }
             // Answered while this prompt waited (two frames asking at once).
             if let d = self.pageTools.permissions.decision(for: key, kinds) { decide(d); done(); return }
             let a = NSAlert()
@@ -187,6 +191,7 @@ extension BrowserController {
             a.addButton(withTitle: "Allow")
             a.addButton(withTitle: "Don’t Allow")
             let finish: (NSApplication.ModalResponse) -> Void = { r in
+                guard webView.url.flatMap(SitePermissions.origin(of:)) == key else { decide(false); done(); return }
                 let allowed = r == .alertFirstButtonReturn
                 self.pageTools.permissions.set(allowed, for: key, kinds)
                 if kinds.contains(where: SitePermissions.persistent.contains) { self.pageTools.savePermissions() }
@@ -215,6 +220,7 @@ extension BrowserController {
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        guard frame.isMainFrame else { decisionHandler(.deny); return }
         let kinds: [SitePermission]
         switch type {
         case .camera: kinds = [.camera]
@@ -230,8 +236,10 @@ extension BrowserController {
     @objc(_webView:requestDisplayCapturePermissionForOrigin:initiatedByFrame:withSystemAudio:decisionHandler:)
     func webView(_ webView: WKWebView, requestDisplayCaptureFor origin: WKSecurityOrigin, frame: WKFrameInfo,
                  withSystemAudio: Bool, decisionHandler: @escaping (Int) -> Void) {
+        guard frame.isMainFrame, let key = SitePermissions.origin(scheme: origin.protocol, host: origin.host, port: origin.port)
+        else { decisionHandler(0); return }
         pageTools.enqueue { [weak self, weak webView] done in
-            guard let self, let webView else { decisionHandler(0); done(); return }
+            guard let self, let webView, webView.url.flatMap(SitePermissions.origin(of:)) == key else { decisionHandler(0); done(); return }
             let a = NSAlert()
             a.messageText = "\(origin.host) wants to share your screen."
             a.informativeText = "Choose what to share next. macOS asks for Screen Recording access the first time."
@@ -239,6 +247,7 @@ extension BrowserController {
             a.addButton(withTitle: "Share Window…")
             a.addButton(withTitle: "Don’t Allow")
             let finish: (NSApplication.ModalResponse) -> Void = { r in
+                guard webView.url.flatMap(SitePermissions.origin(of:)) == key else { decisionHandler(0); done(); return }
                 decisionHandler(r == .alertFirstButtonReturn ? 1 : r == .alertSecondButtonReturn ? 2 : 0)
                 done()
             }
@@ -252,6 +261,7 @@ extension BrowserController {
     @objc(_webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:)
     func webView(_ webView: WKWebView, requestGeolocationFor origin: WKSecurityOrigin, frame: WKFrameInfo,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        guard frame.isMainFrame else { decisionHandler(.deny); return }
         askPermission([.geolocation], origin: origin, in: webView) { decisionHandler($0 ? .grant : .deny) }
     }
 
@@ -273,6 +283,7 @@ extension BrowserController {
 
     /// Per-host zoom follows navigations to other sites.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        pageTools.notifications.didCommit(webView)
         applySavedZoom(webView)
     }
 }

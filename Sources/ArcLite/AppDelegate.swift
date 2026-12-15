@@ -109,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let closeWindow = item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
         sub("File", [
             act("New Tab", "new-tab"), act("New Window", "new-window"), act("Open Location…", "focus-address"), .separator(),
-            act("Close Tab", "close-tab"), closeWindow, act("Reopen Closed Tab", "reopen-closed-tab"), act("Reopen Closed Window", "reopen-closed-window"), .separator(), act("Print…", "print"),
+            act("Close Tab", "close-tab"), closeWindow, act("Reopen Closed Tab", "reopen-closed-tab"), act("Reopen Closed Window", "reopen-closed-window"), .separator(), act("Print…", "print"), act("Downloads", "downloads"),
         ])
         sub("Edit", [
             item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
@@ -118,6 +118,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Paste and Match Style", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift]),
             item("Delete", #selector(NSText.delete(_:))), item("Select All", #selector(NSText.selectAll(_:)), "a"),
             .separator(), act("Find…", "find"), act("Copy URL", "copy-url"),
+        ])
+        sub("Passwords", [
+            { let i = item("Passwords for This Site…", #selector(sitePasswords)); i.target = self; return i }(),
+            { let i = item("Import Passwords from CSV…", #selector(importPasswords)); i.target = self; return i }(),
         ])
         sub("View", [
             act("Toggle Sidebar", "toggle-sidebar"), act("Command Bar", "command-bar"), .separator(),
@@ -186,6 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         browser.perform(action)
     }
 
+    @MainActor @objc private func sitePasswords() { browser?.managePasswords(importCSV: false) }
+    @MainActor @objc private func importPasswords() { browser?.managePasswords(importCSV: true) }
     @objc private func searchHistory() { browser?.commandBar.show(newTab: true, text: "history: ", selectAll: false) }
     @objc private func searchArchive() { browser?.commandBar.show(newTab: true, text: "archive: ", selectAll: false) }
     @objc private func showLog() { NSWorkspace.shared.open(Log.url) }

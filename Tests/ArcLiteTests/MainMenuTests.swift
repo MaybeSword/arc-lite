@@ -15,7 +15,7 @@ final class MainMenuTests: XCTestCase {
     private func sub(_ title: String) throws -> NSMenu { try XCTUnwrap(menu.item(withTitle: title)?.submenu, title) }
 
     func testTopLevelMenus() {
-        XCTAssertEqual(menu.items.map(\.title), ["ArcLite", "File", "Edit", "View", "History", "Tabs", "Window", "Help"])
+        XCTAssertEqual(menu.items.map(\.title), ["ArcLite", "File", "Edit", "Passwords", "View", "History", "Tabs", "Window", "Help"])
         XCTAssertEqual(NSApp.windowsMenu?.title, "Window")
         XCTAssertEqual(NSApp.helpMenu?.title, "Help")
         XCTAssertNotNil(NSApp.servicesMenu)

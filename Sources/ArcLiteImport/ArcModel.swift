@@ -42,11 +42,13 @@ public struct ArcSpace: Equatable, Sendable {
     public var favorites: [ArcNode]
     /// Number of tabs in the unpinned ("Today") section.
     public var unpinnedTabCount: Int
+    /// The unpinned ("Today") tabs in sidebar order, with any grouping (split views) flattened away.
+    public var today: [ArcTab]
 
     public init(id: String, title: String, emoji: String? = nil, colorHex: String? = nil, profile: String? = nil,
-                pinned: [ArcNode] = [], favorites: [ArcNode] = [], unpinnedTabCount: Int = 0) {
+                pinned: [ArcNode] = [], favorites: [ArcNode] = [], unpinnedTabCount: Int = 0, today: [ArcTab] = []) {
         self.id = id; self.title = title; self.emoji = emoji; self.colorHex = colorHex; self.profile = profile
-        self.pinned = pinned; self.favorites = favorites; self.unpinnedTabCount = unpinnedTabCount
+        self.pinned = pinned; self.favorites = favorites; self.unpinnedTabCount = unpinnedTabCount; self.today = today
     }
 
     public var pinnedTabCount: Int { pinned.reduce(0) { $0 + $1.tabCount } }
@@ -56,16 +58,22 @@ public struct ArcSpace: Equatable, Sendable {
     public var flattenedPinnedTabs: [ArcTab] { pinned.flatMap(\.flattenedTabs) }
 }
 
+/// `id` is Arc's item id, stable across edits in Arc, used to recognize the item on a later import.
+/// Equality compares content (title, URL, children) only, not the id.
 public struct ArcTab: Equatable, Sendable {
     public var title: String
     public var url: URL
-    public init(title: String, url: URL) { self.title = title; self.url = url }
+    public var id: String?
+    public init(title: String, url: URL, id: String? = nil) { self.title = title; self.url = url; self.id = id }
+    public static func == (a: ArcTab, b: ArcTab) -> Bool { a.title == b.title && a.url == b.url }
 }
 
 public struct ArcFolder: Equatable, Sendable {
     public var title: String
     public var children: [ArcNode]
-    public init(title: String, children: [ArcNode]) { self.title = title; self.children = children }
+    public var id: String?
+    public init(title: String, children: [ArcNode], id: String? = nil) { self.title = title; self.children = children; self.id = id }
+    public static func == (a: ArcFolder, b: ArcFolder) -> Bool { a.title == b.title && a.children == b.children }
 }
 
 /// A pinned entry: a tab or a folder of entries.

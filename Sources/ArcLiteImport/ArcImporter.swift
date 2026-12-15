@@ -112,7 +112,11 @@ public enum ArcImporter {
                                      colorHex: Self.color(info["windowTheme"]),
                                      profile: profile)
                 if let p = pinnedID { space.pinned = children(of: p) }
-                if let u = unpinnedID { space.unpinnedTabCount = children(of: u).reduce(0) { $0 + $1.tabCount } }
+                if let u = unpinnedID {
+                    let today = children(of: u).flatMap(\.flattenedTabs)
+                    space.unpinnedTabCount = today.count
+                    space.today = today
+                }
                 if let fid = topApps[profile ?? "default"] { space.favorites = children(of: fid) }
                 spaces.append(space)
             }
@@ -153,12 +157,14 @@ public enum ArcImporter {
             let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
 
             if let tab = data["tab"] as? [String: Any] {
-                guard let s = tab["savedURL"] as? String, !s.isEmpty, let url = URL(string: s), url.scheme != nil else {
+                guard let s = tab["savedURL"] as? String, !s.isEmpty, let url = URL(string: s),
+                      ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
+                      url.user == nil, url.password == nil else {
                     warnings.append("tab \(id) has no usable URL")
                     return nil
                 }
                 let t = title ?? (tab["savedTitle"] as? String) ?? ""
-                return [.tab(ArcTab(title: t, url: url))]
+                return [.tab(ArcTab(title: t, url: url, id: id))]
             }
 
             let kids = item["childrenIds"] as? [Any] ?? []
@@ -167,7 +173,7 @@ public enum ArcImporter {
             path.insert(id); defer { path.remove(id) }
             if isFolder {
                 let children = childNodes(item, path: &path, depth: depth + 1)
-                return [.folder(ArcFolder(title: title ?? "Folder", children: children))]
+                return [.folder(ArcFolder(title: title ?? "Folder", children: children, id: id))]
             }
             // Containers don't add a folder level, but they are still recursion: count them, or a chain of
             // nested containers would get past the depth limit and exhaust the stack.

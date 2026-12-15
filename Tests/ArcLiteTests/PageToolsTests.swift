@@ -3,6 +3,13 @@ import XCTest
 @testable import ArcLite
 
 final class SitePermissionsTests: XCTestCase {
+    func testOnlySecureOrLoopbackOriginsCanRequestPermissions() {
+        XCTAssertNil(SitePermissions.origin(scheme: "file", host: "example.com", port: 0))
+        XCTAssertNil(SitePermissions.origin(scheme: "https", host: "", port: 0))
+        XCTAssertNil(SitePermissions.origin(scheme: "http", host: "localhost.example", port: 80))
+        XCTAssertEqual(SitePermissions.origin(scheme: "http", host: "::1", port: 3000), "http://[::1]:3000")
+    }
+
     func testOriginLeavesOutDefaultPorts() {
         XCTAssertEqual(SitePermissions.origin(scheme: "HTTPS", host: "Meet.Google.com", port: 0), "https://meet.google.com")
         XCTAssertEqual(SitePermissions.origin(scheme: "https", host: "a.com", port: 443), "https://a.com")
@@ -107,6 +114,7 @@ final class WebNotificationsTests: XCTestCase {
 
     private func page(origin: String, saved: SitePermissions, bridge: WebNotifications) -> WKWebView {
         let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .nonPersistent()
         bridge.install(on: cfg, permissions: saved)
         let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), configuration: cfg)
         let loader = Loader()
@@ -145,6 +153,19 @@ final class WebNotificationsTests: XCTestCase {
         XCTAssertEqual(try run("return await Notification.requestPermission()", in: fresh) as? String, "granted")
         XCTAssertEqual(asked, ["https://chat.example"])
         XCTAssertEqual(try run("return Notification.permission", in: fresh) as? String, "granted")
+    }
+
+    func testResetChangesLiveNotificationPermission() throws {
+        let bridge = WebNotifications()
+        var saved = SitePermissions()
+        saved.set(false, for: "https://mail.example", [.notifications])
+        let view = page(origin: "https://mail.example/", saved: saved, bridge: bridge)
+        bridge.didCommit(view)
+        XCTAssertEqual(try run("return Notification.permission", in: view) as? String, "denied")
+        bridge.updatePermissions(SitePermissions())
+        XCTAssertEqual(try run("return Notification.permission", in: view) as? String, "default")
+        bridge.askPermission = { _, _, _, reply in reply(true) }
+        XCTAssertEqual(try run("return await Notification.requestPermission()", in: view) as? String, "granted")
     }
 
     func testShowWithoutPermissionFiresError() throws {

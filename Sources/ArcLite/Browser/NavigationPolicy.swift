@@ -3,6 +3,12 @@ import WebKit
 
 /// Pure decisions behind the navigation and download delegates (unit tested).
 enum NavigationPolicy {
+    static func popupSize(width: Double?, height: Double?, screen: CGSize?) -> CGSize {
+        let limit = screen ?? CGSize(width: 1200, height: 900)
+        return CGSize(width: min(limit.width, max(320, width ?? 520)),
+                      height: min(max(1, limit.height - 40), max(240, height ?? 680)))
+    }
+
     /// Schemes the web view loads itself; anything else goes to another app.
     static let internalSchemes: Set<String> = ["http", "https", "file", "about", "data", "blob"]
 

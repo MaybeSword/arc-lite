@@ -26,7 +26,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var lifecycleTimer: Timer?
     private var memoryPressure: DispatchSourceMemoryPressure?
     /// Destinations of downloads in progress.
-    private var downloadNames: [ObjectIdentifier: URL] = [:]
+    private let downloads = DownloadList()
+    private var popupWindows: [ObjectIdentifier: (window: NSWindow, space: Space)] = [:]
     /// The last finished download, for "Show Last Download in Finder".
     private var lastDownload: URL?
     /// Popup web views and the tab that opened them, to return there when the popup closes itself.
@@ -63,6 +64,13 @@ final class BrowserController: NSObject, NSWindowDelegate {
         separateCookies = ConfigManager.shared.config.bool("space-separate-cookies")
         (state, unreadableStateBackup) = SavedState.load(from: SavedState.url)
         super.init()
+        if config.bool("history"), let saved = state.recentlyClosed?.bounded(maxTabs: config.int("closed-tab-history")) {
+            closedWindows = saved.windows
+            closedTabs = saved.tabs.compactMap { item in
+                guard let url = URL(string: item.url) else { return nil }
+                return (url, item.space, item.title, nil)
+            }
+        }
 
         // A --config run keeps its window frame in its own state.json, not the real profile's defaults.
         let first = BrowserWindow(browser: self, autosave: ConfigManager.overridePath == nil)
@@ -210,9 +218,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
         var old = Dictionary(spaces.map { ($0.spec.name, $0) }, uniquingKeysWith: { a, _ in a })
         // A renamed Space keeps its tabs, history and website data (logins).
         let previous = initial ? (state.spaceOrder ?? []) : spaces.map(\.spec.name)
-        if let (from, to) = SavedState.detectRename(old: previous, new: specs.map(\.name)) {
+        if let (from, to) = SavedState.detectRename(old: previous, new: specs.map(\.name)),
+           removedSpaces[to] == nil, state.renameSpace(from: from, to: to) {
             Log.write("spaces: \(from) renamed to \(to)")
-            state.renameSpace(from: from, to: to)
             history.renameSpace(from: from, to: to)
             archive.renameSpace(from: from, to: to)
             for i in closedTabs.indices where closedTabs[i].space == from { closedTabs[i].space = to }
@@ -277,6 +285,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if u.isEmpty { commandBar.show(newTab: true) } else { navigate(u, newTab: true) }
         // With no tab left, Cmd-W closes the window (Arc, Safari).
         case "close-tab": if let t = activeTab { close(t) } else { window.performClose(nil) }
+        case "downloads": downloads.show()
         case "reopen-closed-tab":
             if let c = closedTabs.popLast() {
                 guard let si = spaces.firstIndex(where: { $0.spec.name == c.space }) else {
@@ -350,7 +359,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             .init(title: "Settings", subtitle: "Tab suspending and memory per Space", icon: "settings") { [weak self] in self?.showSettings() },
             .init(title: "Reload Config", subtitle: ConfigManager.configFile.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"), icon: "reload") { [weak self] in self?.perform("reload-config") },
             .init(title: "Open Config File", subtitle: "Edit in your text editor", icon: "document") { [weak self] in self?.perform("open-config") },
-            .init(title: "Import from Arc", subtitle: "Spaces and pinned tabs", icon: "download") { [weak self] in self?.perform("import-arc") },
+            .init(title: "Import from Arc", subtitle: "Spaces, tabs, Favorites and history", icon: "download") { [weak self] in self?.perform("import-arc") },
             .init(title: "Toggle Sidebar", subtitle: "", icon: "sidebar-left") { [weak self] in self?.perform("toggle-sidebar") },
             .init(title: "Show Log", subtitle: Log.url.lastPathComponent, icon: "log") { NSWorkspace.shared.open(Log.url) },
             .init(title: "Search History", subtitle: "Pages you visited", icon: "clock") { [weak self] in
@@ -363,10 +372,15 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 self?.reopenClosedWindow()
             },
             .init(title: "Clear History", subtitle: "\(history.entries.count) page(s)", icon: "trash") { [weak self] in
-                self?.history.clear(); self?.showNotice("History cleared")
+                self?.closedTabs.removeAll()
+                self?.closedWindows.removeAll()
+                self?.scheduleSave()
+                self?.showNotice(self?.history.clear() == true ? "History cleared" : "Could not clear history on disk")
             },
             .init(title: "Clear Archive", subtitle: "\(archive.tabs.count) tab(s)", icon: "trash") { [weak self] in
-                self?.archive.clear(); self?.showNotice("Archive cleared")
+                self?.closedTabs.removeAll()
+                self?.scheduleSave()
+                self?.showNotice(self?.archive.clear() == true ? "Archive cleared" : "Could not clear archive on disk")
             },
             .init(title: config.bool("content-blocking") ? "Turn Content Blocking Off" : "Turn Content Blocking On",
                   subtitle: "Until the config is reloaded", icon: "shield") { [weak self] in
@@ -389,6 +403,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 else { NSWorkspace.shared.open(d.deletingLastPathComponent()) }
             })
         }
+        out.append(.init(title: "Downloads", subtitle: "View transfers", icon: "download") { [weak self] in self?.downloads.show() })
         out.append(.init(title: "Open Downloads Folder", subtitle: "", icon: "download") { [weak self] in
             guard let self else { return }
             NSWorkspace.shared.open(self.config.path("downloads-folder") ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0])
@@ -477,6 +492,25 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     /// `remember: false` keeps the tab out of reopen-closed-tab history (download-only tabs).
     func close(_ tab: Tab, remember: Bool = true) {
+        if remember && !tab.dirtyFrames.isEmpty {
+            let parent = tab.webView?.window ?? window
+            guard parent.attachedSheet == nil else { return }
+            let alert = NSAlert()
+            alert.messageText = "Close this tab?"
+            alert.informativeText = "Text entered on “\(tab.displayTitle)” may be lost."
+            alert.addButton(withTitle: "Keep Editing")
+            alert.addButton(withTitle: "Close Tab")
+            let page = tab.webView
+            alert.beginSheetModal(for: parent) { [weak self] response in
+                guard response == .alertSecondButtonReturn, tab.webView === page else { return }
+                self?.finishClose(tab, remember: true)
+            }
+            return
+        }
+        finishClose(tab, remember: remember)
+    }
+
+    private func finishClose(_ tab: Tab, remember: Bool) {
         guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         if tab.pinned {
             // Closing a pinned tab unloads it and sends it back to its pinned URL (Arc behavior).
@@ -702,6 +736,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private func releaseContentController(of w: WKWebView) {
         let ucc = w.configuration.userContentController
         let others = spaces.flatMap(\.allTabs).compactMap(\.webView) + windows.compactMap { $0.peek?.webView }
+            + popupWindows.values.compactMap { $0.window.contentView as? WKWebView }
         if !others.contains(where: { $0 !== w && $0.configuration.userContentController === ucc }) {
             MediaTracker.uninstall(from: ucc)
         }
@@ -847,7 +882,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     /// from a pinned tab to another site, like Arc.
     private func shouldPeek(_ a: WKNavigationAction, from tab: Tab) -> Bool {
         let mode = config.string("peek")
-        guard mode != "off", a.navigationType == .linkActivated, let u = a.request.url,
+        guard mode != "off", a.buttonNumber != NavigationPolicy.middleButton, a.navigationType == .linkActivated, let u = a.request.url,
               ["http", "https"].contains(u.scheme?.lowercased() ?? "") else { return false }
         if a.modifierFlags.contains(.shift) && !a.modifierFlags.contains(.command) { return true }
         guard mode == "pinned", tab.pinned, a.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return false }
@@ -974,10 +1009,16 @@ final class BrowserController: NSObject, NSWindowDelegate {
     /// Fills a Space with its saved pinned (and, with restore-session, Today) tabs.
     private func restoreTabs(into s: Space) {
         guard let saved = state.spaces[s.spec.name] else { return }
+        s.arcSpaceID = saved.arcSpaceID
+        s.importedToday = saved.importedToday ?? []
+        var usedIDs = Set<UUID>()
         func make(_ st: SavedState.SavedTab, pinned: Bool) -> Tab? {
             guard let u = URL(string: st.url) else { return nil }
-            let t = Tab(url: u, title: st.title, pinned: pinned, lastActive: st.lastActive ?? Date())
+            let id = st.tabID.flatMap { usedIDs.insert($0).inserted ? $0 : nil } ?? UUID()
+            let t = Tab(url: u, title: st.title, pinned: pinned, lastActive: st.lastActive ?? Date(), id: id)
             if pinned { t.pinnedURL = st.pinnedURL.flatMap(URL.init(string:)) ?? u }
+            t.arcID = st.arcID
+            t.customTitle = st.customTitle
             return t
         }
         s.root.items = []
@@ -1016,25 +1057,32 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 // The folder path is only for older builds reading the flat list.
                 let path = s.depth(of: t.id) > 0 ? s.root.parent(of: t.id).map { s.path(of: $0.folder) } : nil
                 return .init(url: t.url?.absoluteString ?? "about:blank", title: t.title, pinnedURL: t.pinnedURL?.absoluteString,
-                             lastActive: t.lastActive, folder: path?.replacingOccurrences(of: " › ", with: " / "))
+                             lastActive: t.lastActive, folder: path?.replacingOccurrences(of: " › ", with: " / "), arcID: t.arcID, tabID: t.id, customTitle: t.customTitle)
             }
             state.spaces[s.spec.name] = .init(pinned: s.pinned.map(st), today: s.today.map(st),
                                               activeIndex: s.allTabs.firstIndex { $0.id == s.activeTabID },
                                               pinnedTree: SavedState.savedTree(s.root, saveTab: st))
+            state.spaces[s.spec.name]?.arcSpaceID = s.arcSpaceID
+            state.spaces[s.spec.name]?.importedToday = s.importedToday.isEmpty ? nil : s.importedToday
         }
         state.activeSpace = activeSpace.spec.name
         state.spaceOrder = spaces.map(\.spec.name)
         state.windows = windows.map(savedWindow)
+        // Keep WebKit interaction snapshots in memory only. They can contain form data.
+        state.recentlyClosed = config.bool("history") ? ClosedStacks(tabs: closedTabs.map {
+            .init(url: $0.url.absoluteString, space: $0.space, title: $0.title)
+        }, windows: closedWindows).bounded(maxTabs: config.int("closed-tab-history")) : nil
         let ok = state.save()
         if !ok && !state.saveBlocked && !saveFailed { showNotice("Could not save the session; recent tab changes may be lost (see log)") }
         saveFailed = !ok && !state.saveBlocked
-        return ok || state.saveBlocked
+        return ok
     }
 
     private func savedWindow(_ w: BrowserWindow) -> SavedState.SavedWindow {
         let s = w.activeSpace
         return .init(frame: NSStringFromRect(w.window.frame), space: s.spec.name,
-                     selected: w.selectedID(in: s).flatMap { id in s.allTabs.firstIndex { $0.id == id } })
+                     selected: w.selectedID(in: s).flatMap { id in s.allTabs.firstIndex { $0.id == id } },
+                     selectedID: w.selectedID(in: s))
     }
 
     /// Puts a window back as saved: frame (if it is still on a screen), Space and selected tab.
@@ -1045,7 +1093,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
         if let i = spaces.firstIndex(where: { $0.spec.name == saved.space }) {
             w.spaceIndex = i
-            if let n = saved.selected, spaces[i].allTabs.indices.contains(n) { w.setSelected(spaces[i].allTabs[n].id, in: spaces[i]) }
+            w.setSelected(saved.selection(in: spaces[i].allTabs.map(\.id)), in: spaces[i])
         }
     }
 
@@ -1081,33 +1129,72 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     // MARK: Arc import
 
+    private var importingArc = false
+
     private func importArc() {
-        guard let path = config.path("arc-import-path") else { return }
-        do {
-            let imported = try ArcImport.read(path)
-            let newSpaces = ArcImport.newSpaces(imported, existing: Set(spaces.map(\.spec.name)))
-            if !newSpaces.isEmpty {
-                state.extraSpaces.append(contentsOf: newSpaces)
-                syncSpaces()
+        guard !importingArc, let path = config.path("arc-import-path") else { return }
+        guard !state.saveBlocked else { showNotice("Import unavailable until the session can be saved"); return }
+        importingArc = true
+        ArcImportOptions.present(on: window, historyAvailable: history.recording && history.maxEntries > 0 && !history.saveBlocked) { [weak self] options in
+            guard let self else { return }
+            guard let options else { self.importingArc = false; return }
+            self.showNotice("Reading Arc data…")
+            let limit = self.history.maxEntries
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result {
+                    let spaces = try ArcImport.read(path, pinned: options.pinned, favorites: options.favorites)
+                    let history = options.history ? ArcHistory.read(sidebar: path, spaces: spaces, limit: limit) : nil
+                    return (spaces, history)
+                }
+                DispatchQueue.main.async {
+                    self.importingArc = false
+                    do {
+                        let (source, history) = try result.get()
+                        self.finishImport(source, today: options.today, visits: history)
+                    } catch {
+                        self.showNotice("Arc import failed: \(error.localizedDescription)")
+                    }
+                }
             }
-            var added = 0
-            for sp in imported {
-                // A new Space may have come back with tabs from an earlier session (state.json or this
-                // session's removed Spaces), so match against what the Space holds now.
-                guard let target = spaces.first(where: { $0.spec.name == sp.spec.name }) else { continue }
-                var have = Set(target.pinned.compactMap(\.pinnedURL))
-                added += ArcImport.merge(sp.pinned, into: target.root, pinnedURLs: &have)
-            }
-            applyTheme()
-            if saveNow() {
-                showNotice("Imported \(added) pinned tab(s) in \(imported.count) Space(s) from Arc")
-            } else {
-                showNotice("Imported \(added) pinned tab(s) from Arc, but could not save them: they will be lost at quit (see log)")
-            }
-        } catch {
-            showNotice("Arc import failed: \(error.localizedDescription)")
-            Log.write("arc import: \(error)")
         }
+    }
+
+    private func finishImport(_ source: [ArcImport.ImportedSpace], today: Bool, visits: ArcHistory?) {
+        let imported = ArcImport.resolve(source, against: spaces)
+        let newSpaces = ArcImport.newSpaces(imported, existing: Set(spaces.map(\.spec.name)))
+        if !newSpaces.isEmpty {
+            state.extraSpaces.append(contentsOf: newSpaces)
+            syncSpaces()
+        }
+        var pins = 0, open = 0
+        var pages: [HistoryEntry] = []
+        var seen = Set<String>()
+        for sp in imported {
+            guard let target = spaces.first(where: { $0.spec.name == sp.spec.name }) else { continue }
+            if !sp.arcID.isEmpty { target.arcSpaceID = sp.arcID }
+            let index = ArcImport.MergeIndex(root: target.root, today: target.today)
+            pins += ArcImport.merge(sp.pinned, into: target.root, index: index)
+            if today {
+                open += ArcImport.mergeToday(sp.today, into: target, index: index, imported: &target.importedToday).count
+            }
+            let key = sp.profile ?? "default"
+            if seen.insert(key).inserted, let rows = visits?.profiles[key] {
+                pages += rows.map { row in
+                    var entry = row
+                    entry.space = target.spec.name
+                    return entry
+                }
+            }
+        }
+        applyTheme()
+        var summary = "\(newSpaces.count) new Spaces, \(pins) pins, \(open) Today tabs"
+        if let visits {
+            let count = history.mergeImported(pages)
+            summary += ", \(count) history pages"
+            if visits.failed > 0 { summary += " (\(visits.failed) profiles unreadable)" }
+        }
+        if saveNow() { showNotice("Imported from Arc: \(summary)") }
+        else { showNotice("Arc import could not be saved. New tabs may be lost at quit.") }
     }
 
     // MARK: NSWindowDelegate
@@ -1128,6 +1215,15 @@ final class BrowserController: NSObject, NSWindowDelegate {
     /// Closing a window keeps its tabs (they are shared). The last window stays around hidden, so
     /// the Dock icon brings it back as it was.
     func windowWillClose(_ notification: Notification) {
+        if let panel = notification.object as? NSWindow, let view = panel.contentView as? WKWebView,
+           popupWindows.removeValue(forKey: ObjectIdentifier(view)) != nil {
+            releaseContentController(of: view)
+            view.stopLoading()
+            view.uiDelegate = nil
+            view.navigationDelegate = nil
+            panel.contentView = nil
+            return
+        }
         guard windows.count > 1, let w = browserWindow(for: notification.object as? NSWindow) else { return }
         closePeek(in: w)
         closedWindows.append(savedWindow(w))
@@ -1164,6 +1260,23 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         // WebKit's configuration so window.opener and postMessage (OAuth/SSO popups) keep working.
         let w = WKWebView(frame: current.content.bounds, configuration: configuration)
         var source = tab(for: webView)
+        let parentSpace = source?.1 ?? popupWindows[ObjectIdentifier(webView)]?.space ?? peekSpaces[ObjectIdentifier(webView)] ?? activeSpace
+        if config.bool("popup-windows"), windowFeatures.width != nil || windowFeatures.height != nil {
+            let size = NavigationPolicy.popupSize(width: windowFeatures.width?.doubleValue,
+                height: windowFeatures.height?.doubleValue, screen: webView.window?.screen?.visibleFrame.size)
+            let panel = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.delegate = self
+            panel.title = "ArcLite"
+            w.uiDelegate = self
+            w.navigationDelegate = self
+            panel.contentView = w
+            popupWindows[ObjectIdentifier(w)] = (panel, parentSpace)
+            panel.center()
+            panel.makeKeyAndOrderFront(nil)
+            return w
+        }
         if let (t, sp) = source, shouldPeek(navigationAction, from: t) {
             showPeek(w, in: sp, url: nil)
             return w
@@ -1174,11 +1287,12 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             source = tab(for: webView)
         }
         if let (opener, _) = source { popupOpeners[ObjectIdentifier(w)] = opener.id }
-        openTab(url: navigationAction.request.url, in: source?.1 ?? peekSpaces[ObjectIdentifier(webView)] ?? activeSpace, webView: w)
+        openTab(url: navigationAction.request.url, in: parentSpace, webView: w)
         return w
     }
 
     func webViewDidClose(_ webView: WKWebView) {
+        if let popup = popupWindows[ObjectIdentifier(webView)] { popup.window.close(); return }
         let openerID = popupOpeners.removeValue(forKey: ObjectIdentifier(webView))
         if let (t, sp) = tab(for: webView) {
             let showing = windows.filter { $0.activeTab === t }
@@ -1191,6 +1305,10 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let popup = popupWindows[ObjectIdentifier(webView)] {
+            popup.window.title = webView.url?.host ?? "ArcLite"
+            return
+        }
         if let sp = peekSpaces[ObjectIdentifier(webView)], config.bool("history"), let u = webView.url {
             history.record(url: u, title: webView.title ?? "", space: sp.spec.name)
         }
@@ -1232,7 +1350,20 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         // (keeping its back/forward history).
         guard webView.window != nil else { unload(t); rebuildSidebars(); return }
         if let last = t.lastCrashReload, Date().timeIntervalSince(last) < 30 {
-            showNotice("This page keeps crashing. Reload it when you want to try again.")
+            guard let parent = webView.window, parent.attachedSheet == nil else {
+                showNotice("This page keeps crashing. Reload it when you want to try again.")
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "This page keeps crashing"
+            alert.informativeText = t.displayTitle
+            alert.addButton(withTitle: "Reload")
+            alert.addButton(withTitle: "Close Tab")
+            alert.beginSheetModal(for: parent) { [weak self, weak webView] response in
+                guard let webView, t.webView === webView else { return }
+                if response == .alertFirstButtonReturn { webView.reload() }
+                else if response == .alertSecondButtonReturn { self?.finishClose(t, remember: true) }
+            }
             return
         }
         t.lastCrashReload = Date()
@@ -1253,7 +1384,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         if NavigationPolicy.opensInBackground(modifiers: navigationAction.modifierFlags, buttonNumber: navigationAction.buttonNumber,
                                               type: navigationAction.navigationType, url: navigationAction.request.url),
            let u = navigationAction.request.url {
-            openTab(url: u, in: tab(for: webView)?.1 ?? peekSpaces[ObjectIdentifier(webView)], select: false)
+            openTab(url: u, in: tab(for: webView)?.1 ?? popupWindows[ObjectIdentifier(webView)]?.space ?? peekSpaces[ObjectIdentifier(webView)], select: false)
             decisionHandler(.cancel); return
         }
         if let u = navigationAction.request.url, NavigationPolicy.isExternal(u) {
@@ -1305,17 +1436,18 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         let dir = config.path("downloads-folder") ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // Names of downloads still in progress count as taken too, so two at once don't collide.
-        let reserved = Set(downloadNames.values.map(\.path))
+        let reserved = Set(downloads.active.map(\.file.path))
         let dest = NavigationPolicy.downloadDestination(suggested: suggestedFilename, in: dir) {
             reserved.contains($0.path) || FileManager.default.fileExists(atPath: $0.path)
         }
         showNotice("Downloading \(dest.lastPathComponent)…")
-        downloadNames[ObjectIdentifier(download)] = dest
+        downloads.start(download, file: dest)
         completionHandler(dest)
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        guard let dest = downloadNames.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        guard let dest = downloads.active.first(where: { $0.download === download })?.file else { return }
+        downloads.finish(download, file: dest)
         lastDownload = dest
         showNotice("Downloaded \(dest.lastPathComponent). Open the command bar to show it in Finder")
         // Bounces the Downloads stack in the Dock, like Safari.
@@ -1324,7 +1456,8 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        let dest = downloadNames.removeValue(forKey: ObjectIdentifier(download))
+        let dest = downloads.active.first(where: { $0.download === download })?.file
+        downloads.remove(download)
         if (error as NSError).code == NSURLErrorCancelled { return }
         showNotice("Download failed\(dest.map { " (\($0.lastPathComponent))" } ?? ""): \(error.localizedDescription)")
     }
@@ -1358,8 +1491,14 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     private func askForPassword(_ challenge: URLAuthenticationChallenge, in window: NSWindow,
                                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
+        if space.authenticationMethod == NSURLAuthenticationMethodHTTPBasic,
+           space.protocol?.lowercased() != "https" || !space.receivesCredentialSecurely {
+            showNotice("Blocked insecure sign-in to \(space.host)")
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
         let a = NSAlert()
-        a.messageText = "Sign in to \(space.host)"
+        a.messageText = "Sign in to \(space.protocol ?? "unknown")://\(space.host):\(space.port)"
         var info: [String] = []
         if let realm = space.realm, !realm.isEmpty { info.append("The site says: “\(realm)”") }
         if !space.receivesCredentialSecurely { info.append("Your password will be sent unencrypted.") }

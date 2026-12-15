@@ -9,7 +9,7 @@ It runs on WebKit (the engine in Safari), so it uses much less memory than a Chr
 Runs on macOS 14 or later (Liquid Glass needs macOS 26). Building needs Xcode 26 or later (the macOS 26 SDK). There are no third-party dependencies.
 
 ```sh
-cd ~/dev/arc-lite
+cd /path/to/arc-lite
 ./scripts/build-app.sh      # builds build/ArcLite.app and regenerates docs/config.md
 open build/ArcLite.app
 swift test                  # unit tests
@@ -39,9 +39,19 @@ Problems show as a small notice at the bottom of the window. The same text goes 
 
 1. Quit Arc (so its sidebar file is fully written).
 2. In ArcLite press ⌘K, type `Import from Arc`, press Enter.
-3. Spaces, pinned tabs and folders appear. Space colors and emoji come along. Importing again does not duplicate tabs.
+3. Choose pinned tabs, folders, Favorites, Today tabs or browsing history, then click **Import**. Spaces, colors and icons come along automatically.
 
-ArcLite only reads `~/Library/Application Support/Arc/StorableSidebar.json` (change it with `arc-import-path`). It never writes to Arc's folder. Cookies, passwords, history and Today tabs are not imported. Details: [docs/arc-import.md](docs/arc-import.md).
+ArcLite reads `~/Library/Application Support/Arc/StorableSidebar.json` (change it with `arc-import-path`). History is opt-in and uses temporary copies of linked profiles’ History databases. ArcLite leaves Arc’s files unchanged. Sign in to sites again after migration. See [Importing from Arc](docs/arc-import.md).
+
+
+## Moving your daily browsing over
+
+- Use **Passwords → Import Passwords from CSV** to select an exported password file. Existing entries are preserved. Remove the plaintext export when finished. **Passwords for This Site** requires local authentication and uses the current HTTPS origin. All Spaces in one ArcLite profile share these Keychain entries.
+- Press **⌘⇧J** to see transfer progress, cancel downloads or reveal completed files in Finder. Clearing the list leaves downloaded files intact.
+- Right-click a sidebar tab and choose **Rename Tab**. Save an empty name to return to the page title.
+- With history enabled, **⌘⇧T** can restore closed tabs after restarting. Unsaved form contents are not restored.
+- Sized sign-in popups open in separate windows. Set `popup-windows = false` to keep them in tabs.
+- Chrome extensions and active login sessions do not transfer. Keep Arc available until you have checked your essential sites.
 
 ## Sidebar, windows and Peek
 

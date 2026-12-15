@@ -22,7 +22,26 @@ struct ArchivedTab: Codable, Equatable {
 /// History and archive files are written here, one at a time and in order.
 private let storeQueue = DispatchQueue(label: "dev.arclite.history-io", qos: .utility)
 
-private func write<T: Codable>(_ value: T, to file: URL, what: String, sync: Bool) {
+/// A clear must drain earlier writes and leave no recoverable nonempty backup.
+private func clearStore(_ file: URL?) -> Bool {
+    guard let file else { return true }
+    return storeQueue.sync {
+        do {
+            let backup = SafeFile.backupURL(file)
+            if FileManager.default.fileExists(atPath: backup.path) {
+                try FileManager.default.removeItem(at: backup)
+            }
+            try Data("[]".utf8).write(to: file, options: .atomic)
+            return true
+        } catch {
+            Log.write("Cannot clear \(file.path): \(error)")
+            return false
+        }
+    }
+}
+
+@discardableResult
+private func write<T: Codable>(_ value: T, to file: URL, what: String, sync: Bool) -> Bool {
     let job = {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
         do {
@@ -32,9 +51,12 @@ private func write<T: Codable>(_ value: T, to file: URL, what: String, sync: Boo
                 return (try? Data(contentsOf: u)).flatMap { try? dec.decode(T.self, from: $0) } != nil
             }
             try data.write(to: file, options: .atomic)
-        } catch { Log.write("\(what): cannot save \(file.path): \(error)") }
+            return true
+        } catch { Log.write("\(what): cannot save \(file.path): \(error)"); return false }
     }
-    if sync { storeQueue.sync(execute: job) } else { storeQueue.async(execute: job) }
+    if sync { return storeQueue.sync(execute: job) }
+    storeQueue.async { _ = job() }
+    return true
 }
 
 /// Matching and ranking shared by history and archive search. Every word of the query must appear
@@ -103,9 +125,27 @@ final class HistoryStore {
         scheduleSave()
     }
 
+    /// Merge the latest visit per URL and Space. Re-importing never adds visit counts twice.
+    func mergeImported(_ rows: [HistoryEntry]) -> Int {
+        guard recording, !saveBlocked, maxEntries > 0, !rows.isEmpty else { return 0 }
+        let old = Set(index.keys)
+        for row in rows {
+            let key = Self.key(row.url, row.space)
+            if let i = index[key] {
+                if row.lastVisit > entries[i].lastVisit { entries[i] = row }
+            } else {
+                index[key] = entries.count
+                entries.append(row)
+            }
+        }
+        prune()
+        scheduleSave()
+        return Set(index.keys).subtracting(old).count
+    }
+
     /// A page title often arrives after the load finished.
     func updateTitle(url: URL, space: String, title: String) {
-        guard !title.isEmpty, let i = index[Self.key(url.absoluteString, space)], entries[i].title != title else { return }
+        guard recording, !title.isEmpty, let i = index[Self.key(url.absoluteString, space)], entries[i].title != title else { return }
         entries[i].title = title
         scheduleSave()
     }
@@ -135,10 +175,13 @@ final class HistoryStore {
         Array(entries.sorted { $0.lastVisit > $1.lastVisit }.prefix(limit))
     }
 
-    func clear() {
+    @discardableResult
+    func clear() -> Bool {
+        guard !saveBlocked, clearStore(file) else { return false }
+        saveWork?.cancel()
         entries = []
         index = [:]
-        scheduleSave()
+        return true
     }
 
     /// A Space was renamed: its pages follow it.
@@ -205,12 +248,21 @@ final class ArchiveStore {
     /// Returns false if the page was not archived (archive off, or not a web page or file).
     @discardableResult
     func add(url: URL, title: String, space: String, auto: Bool, at date: Date = Date()) -> Bool {
-        guard accepts(url) else { return false }
+        guard !saveBlocked, accepts(url) else { return false }
+        let previous = auto ? tabs : []
         // The same page closed again replaces the older entry.
         tabs.removeAll { $0.url == url.absoluteString && $0.space == space }
         tabs.append(ArchivedTab(url: url.absoluteString, title: title, space: space, closedAt: date, auto: auto))
         prune(now: date)
-        save()
+        // The lifecycle controller destroys a tab only after its archive record is on disk.
+        if auto, let file {
+            guard write(tabs, to: file, what: "archive", sync: true) else {
+                tabs = previous
+                return false
+            }
+        } else {
+            save()
+        }
         return true
     }
 
@@ -238,9 +290,11 @@ final class ArchiveStore {
         return Array(tabs.reversed().filter { w.isEmpty || SearchRank.matches(w, title: $0.title, url: $0.url) }.prefix(limit))
     }
 
-    func clear() {
+    @discardableResult
+    func clear() -> Bool {
+        guard !saveBlocked, clearStore(file) else { return false }
         tabs = []
-        save()
+        return true
     }
 
     func save(sync: Bool = false) {

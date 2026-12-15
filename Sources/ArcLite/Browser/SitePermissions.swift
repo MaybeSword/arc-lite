@@ -24,10 +24,13 @@ struct SitePermissions: Codable, Equatable {
     static let persistent: Set<SitePermission> = [.notifications]
 
     /// "https://meet.google.com", "http://localhost:3000". Default ports are left out.
-    static func origin(scheme: String, host: String, port: Int) -> String {
+    static func origin(scheme: String, host: String, port: Int) -> String? {
         let s = scheme.lowercased(), h = host.lowercased()
+        let local = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(h)
+        guard !h.isEmpty, (0...65535).contains(port), s == "https" || (s == "http" && local) else { return nil }
+        let authority = h.contains(":") && !h.hasPrefix("[") ? "[\(h)]" : h
         let isDefault = port == 0 || (s == "https" && port == 443) || (s == "http" && port == 80)
-        return isDefault ? "\(s)://\(h)" : "\(s)://\(h):\(port)"
+        return isDefault ? "\(s)://\(authority)" : "\(s)://\(authority):\(port)"
     }
 
     static func origin(of url: URL) -> String? {

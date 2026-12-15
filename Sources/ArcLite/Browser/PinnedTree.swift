@@ -6,6 +6,8 @@ final class Folder {
     var name: String
     var items: [PinnedItem] = []
     var collapsed = false
+    /// The Arc folder this was imported from, so a later import recognizes it (see ArcImport.merge).
+    var arcID: String?
 
     init(name: String, id: UUID = UUID()) {
         self.id = id
@@ -181,6 +183,7 @@ extension SavedState {
         var folder: String?
         var collapsed: Bool?
         var children: [SavedNode]?
+        var arcID: String? = nil
     }
 
     static func savedTree(_ folder: Folder, saveTab: (Tab) -> SavedTab) -> [SavedNode] {
@@ -188,7 +191,7 @@ extension SavedState {
             switch item {
             case .tab(let t): return SavedNode(tab: saveTab(t))
             case .folder(let f): return SavedNode(folder: f.name, collapsed: f.collapsed ? true : nil,
-                                                   children: savedTree(f, saveTab: saveTab))
+                                                   children: savedTree(f, saveTab: saveTab), arcID: f.arcID)
             }
         }
     }
@@ -201,6 +204,7 @@ extension SavedState {
             } else if let name = n.folder {
                 let f = Folder(name: name)
                 f.collapsed = n.collapsed ?? false
+                f.arcID = n.arcID
                 restoreTree(n.children ?? [], into: f, makeTab: makeTab)
                 root.items.append(.folder(f))
             }

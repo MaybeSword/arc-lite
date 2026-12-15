@@ -76,6 +76,7 @@ final class FilterListSafetyTests: XCTestCase {
 
     // M3
     func testIncompleteUpdateKeepsWorkingRules() {
+        XCTAssertFalse(ContentBlocker.isComplete(failed: 0, sourceCount: 1, compiled: 1, expected: 2))
         XCTAssertTrue(ContentBlocker.isComplete(failed: 0, sourceCount: 2, compiled: 3))
         XCTAssertFalse(ContentBlocker.isComplete(failed: 1, sourceCount: 2, compiled: 2))
         XCTAssertFalse(ContentBlocker.isComplete(failed: 0, sourceCount: 0, compiled: 0))

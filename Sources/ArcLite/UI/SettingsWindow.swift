@@ -51,6 +51,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         return l
     }
 
+    @objc private func importArc() {
+        window?.close()
+        browser?.window.makeKeyAndOrderFront(nil)
+        browser?.perform("import-arc")
+    }
+
     private func build() {
         suspendPopup.target = self
         suspendPopup.action = #selector(suspendChanged)
@@ -84,6 +90,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             note("Uses the EasyList and EasyPrivacy lists. Pages also load faster and use less memory. Reload open pages after changing this."),
             heading("Memory"), memoryGrid, totalLabel,
             heading("Default Browser"), defaultRow,
+            NSButton(title: "Import from Arc…", target: self, action: #selector(importArc)),
             footer,
         ])
         stack.orientation = .vertical

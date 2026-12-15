@@ -708,10 +708,31 @@ final class TabRow: DraggableRow {
     }
     @objc private func closeTab() { browser.close(tab) }
 
+    @objc private func renameTab() {
+        let alert = NSAlert()
+        alert.messageText = "Rename Tab"
+        alert.informativeText = "Leave blank to use the page title."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.stringValue = tab.displayTitle
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: host.window) { [tab, browser] response in
+            guard response == .alertFirstButtonReturn else { return }
+            let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            tab.customTitle = value.isEmpty ? nil : value
+            for window in browser.windows where window.activeTab === tab { window.window.title = tab.displayTitle }
+            browser.rebuildSidebars()
+            browser.scheduleSave()
+        }
+    }
+
     private var space: Space? { browser.spaces.first { $0.allTabs.contains { $0 === tab } } }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let m = NSMenu()
+        m.addItem(withTitle: "Rename Tab…", action: #selector(renameTab), keyEquivalent: "").target = self
         m.addItem(withTitle: tab.pinned ? "Unpin" : "Pin", action: #selector(togglePin), keyEquivalent: "").target = self
         m.addItem(withTitle: "Copy Link", action: #selector(copyLink), keyEquivalent: "").target = self
         if tab.url != nil { m.addItem(withTitle: "Duplicate", action: #selector(duplicate), keyEquivalent: "").target = self }

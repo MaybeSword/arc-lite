@@ -4,7 +4,7 @@ ArcLite can read Arc's sidebar file and recreate your Spaces and pinned tabs.
 
 ## How to import
 
-1. Open the command bar and choose **Import from Arc** (or bind the `import-arc` action to a key).
+1. Quit Arc to flush pending changes. In ArcLite, open Settings or the command bar and choose **Import from Arc** (or bind the `import-arc` action to a key).
 2. ArcLite reads the file named by `arc-import-path`. The default is:
 
    ```
@@ -12,9 +12,9 @@ ArcLite can read Arc's sidebar file and recreate your Spaces and pinned tabs.
    ```
 
    Point it at a copy if you prefer. ArcLite only reads the file and never writes to it.
-3. A notice reports how many pinned tabs and Spaces were added. Running the import again
-   is safe: Spaces are matched by name and pinned tabs by URL within their Space, so nothing is
-   duplicated. A URL pinned twice in one Arc Space is added once (the first one, with its folder).
+3. Choose pinned tabs and folders, Favorites, Today tabs, and optional browsing history. Click **Import**. The result reports new Spaces and tabs. A second import recognizes Arc item IDs even after renaming folders. Separate pins for the same URL stay separate. Older pins without IDs match by URL. Closing or archiving an imported Today tab prevents it from returning on the next import.
+
+History is off by default. When selected, ArcLite reads a temporary snapshot of the `History` database under `User Data/Default` or `User Data/Profile N` beside the sidebar file. Each linked profile's history goes to its first Space. Shared profiles are read once. ArcLite keeps the latest visit per Space and URL within your configured history limit. If an Arc profile is unavailable, the result reports the number of unreadable profiles. History import requires history recording to be enabled.
 
 Problems that do not stop the import (a tab without a URL, a dangling id, an unknown item kind)
 are written to the log file (`log-file`). A file that is missing, not JSON, or not an Arc
@@ -31,14 +31,14 @@ sidebar stops the import with a message saying why.
 | Pinned section (`containerIDs` after `"pinned"`)         | Pinned tabs                               |
 | Item with `data.tab.savedURL`                            | Pinned tab (title: item `title`, else `savedTitle`) |
 | Item with `data.list` (or children and no tab data)      | Pinned folder, nested the same way as in Arc (empty ones too) |
-| Unpinned section (`"unpinned"`)                          | Counted only, not imported                |
+| Unpinned section (`"unpinned"`)                          | Today tabs in sidebar order                |
 | Favourites (`topAppsContainerIDs`, per profile)          | A Favorites folder in the first Space of that profile |
 
 ## What is skipped
 
-- Today (unpinned) tabs. Only their count is read.
+- Non-web URLs and URLs containing credentials.
 - Profiles, split views, easels, notes and other item kinds without a tab URL.
-- Cookies, passwords and history. Arc does not store them in this file.
+- Cookies and passwords. Sign in to your sites again after importing.
 
 ## The ArcLiteImport module
 
@@ -52,7 +52,7 @@ for space in sidebar.spaces {
     space.title; space.emoji; space.colorHex; space.profile   // emoji is Arc's raw value
     space.pinned            // [ArcNode]: .tab(ArcTab) or .folder(ArcFolder)
     space.favorites         // favourites of this Space's profile
-    space.unpinnedTabCount
+    space.today             // [ArcTab] in display order
 }
 sidebar.pinnedTabCount; sidebar.folderCount; sidebar.maxFolderDepth
 sidebar.favoritesByProfile  // every favourites section, keyed "default" / "custom:<dir>"

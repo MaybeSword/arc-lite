@@ -129,7 +129,7 @@ final class ContentBlocker {
                 Log.write("content blocking: \(texts.count) list(s), \(converted.rules.count) rule(s), \(converted.exceptions.count) exception(s) (\(converted.widenedExceptions) widened, \(converted.skippedExceptions) left out), \(converted.skipped) skipped, \(chunks.count) compiled list(s)")
                 DispatchQueue.main.async {
                     guard let self, gen == self.generation else { return }
-                    self.compile(chunks, hash: hash, gen: gen, sourceCount: texts.count, ruleCount: converted.rules.count)
+                    self.compile(chunks, hash: hash, gen: gen, sourceCount: texts.count, expected: sources.count, ruleCount: converted.rules.count)
                 }
             }
         }
@@ -181,7 +181,7 @@ final class ContentBlocker {
 
     // MARK: Compile
 
-    private func compile(_ chunks: [[[String: Any]]], hash: String, gen: Int, sourceCount: Int, ruleCount: Int) {
+    private func compile(_ chunks: [[[String: Any]]], hash: String, gen: Int, sourceCount: Int, expected: Int, ruleCount: Int) {
         guard let store else { return }
         let ids = chunks.indices.map { "arclite-\(hash)-\($0)" }
         var result = [WKContentRuleList?](repeating: nil, count: chunks.count)
@@ -203,9 +203,12 @@ final class ContentBlocker {
             let new = result.compactMap { $0 }
             // A partial or empty result never replaces a working set: keep the last good generation
             // (and its compiled files) until an update compiles completely.
-            let complete = Self.isComplete(failed: failed, sourceCount: sourceCount, compiled: new.count)
+            let complete = Self.isComplete(failed: failed, sourceCount: sourceCount, compiled: new.count, expected: expected)
             if failed > 0 { self.notify?("Content blocking: \(failed) of \(chunks.count) rule list(s) failed to compile (see log)") }
-            if sourceCount == 0 { self.notify?("Content blocking is on but no filter list could be read (see log)") }
+            if sourceCount < expected { self.notify?("Content blocking could read only \(sourceCount) of \(expected) filter lists (see log)") }
+            // A saved set may still be loading at startup. An incomplete refresh must not
+            // invalidate its files or suppress its callback before it has a chance to install.
+            if !complete && !self.isReady { return }
             if !Self.shouldReplace(complete: complete, haveActive: !self.lists.isEmpty) {
                 Log.write("content blocking: update incomplete; keeping the \(self.lists.count) list(s) already active")
                 self.compiledThisLaunch = true
@@ -226,8 +229,8 @@ final class ContentBlocker {
     }
 
     /// A compile result is complete when every list compiled from at least one readable source.
-    static func isComplete(failed: Int, sourceCount: Int, compiled: Int) -> Bool {
-        failed == 0 && sourceCount > 0 && compiled > 0
+    static func isComplete(failed: Int, sourceCount: Int, compiled: Int, expected: Int? = nil) -> Bool {
+        sourceCount == (expected ?? sourceCount) && failed == 0 && sourceCount > 0 && compiled > 0
     }
 
     /// An incomplete result replaces the active lists only when there are none (something beats nothing).

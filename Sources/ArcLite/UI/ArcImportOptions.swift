@@ -1,0 +1,37 @@
+import AppKit
+
+struct ArcImportOptions {
+    let pinned: Bool
+    let favorites: Bool
+    let today: Bool
+    let history: Bool
+
+    static func present(on window: NSWindow, historyAvailable: Bool, completion: @escaping (ArcImportOptions?) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = "Import from Arc"
+        alert.informativeText = "Spaces are always included. History is read from the adjacent User Data folder for linked profiles. Quit Arc first for the latest history. You’ll need to sign in to sites again."
+        alert.addButton(withTitle: "Import")
+        alert.addButton(withTitle: "Cancel")
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        func check(_ label: String, enabled: Bool = true) -> NSButton {
+            let button = NSButton(checkboxWithTitle: label, target: nil, action: nil)
+            button.state = enabled ? .on : .off
+            stack.addArrangedSubview(button)
+            return button
+        }
+        let pinned = check("Pinned tabs and folders")
+        let favorites = check("Favorites")
+        let today = check("Today tabs")
+        let history = check(historyAvailable ? "Browsing history" : "Browsing history (unavailable)", enabled: false)
+        history.isEnabled = historyAvailable
+        stack.frame.size = stack.fittingSize
+        alert.accessoryView = stack
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { completion(nil); return }
+            completion(Self(pinned: pinned.state == .on, favorites: favorites.state == .on,
+                            today: today.state == .on, history: history.state == .on))
+        }
+    }
+}
