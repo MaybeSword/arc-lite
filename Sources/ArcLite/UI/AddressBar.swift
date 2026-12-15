@@ -3,7 +3,7 @@ import AppKit
 /// Safari style address field: a glass capsule with a lock or site icon and the host name.
 /// Shows the full URL while editing.
 final class AddressBar: NSView, NSTextFieldDelegate {
-    let field = NSTextField()
+    let field = AddressField()
     private let surface = GlassSurface()
     private let icon = NSImageView()
     private var style = UIStyle.current
@@ -11,6 +11,8 @@ final class AddressBar: NSView, NSTextFieldDelegate {
     private var hovering = false { didSet { updateFill() } }
     var onSubmit: ((String) -> Void)?
     var onEndEditing: (() -> Void)?
+    /// Escape: the window gives the keyboard back to the page.
+    var onCancel: (() -> Void)?
     private var url: URL?
 
     override init(frame: NSRect) {
@@ -27,6 +29,12 @@ final class AddressBar: NSView, NSTextFieldDelegate {
         field.cell?.lineBreakMode = .byTruncatingTail
         field.target = self
         field.action = #selector(submitted)
+        // A click straight into the field (not just on the capsule) edits the full URL, not the host.
+        field.onFocus = { [weak self] in
+            guard let self else { return }
+            self.field.stringValue = self.url?.absoluteString ?? ""
+            DispatchQueue.main.async { [weak self] in self?.field.currentEditor()?.selectAll(nil) }
+        }
         icon.imageScaling = .scaleProportionallyDown
         for v in [icon, field] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; surface.content.addSubview(v) }
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -116,8 +124,8 @@ final class AddressBar: NSView, NSTextFieldDelegate {
     }
 
     func focus() {
-        field.stringValue = url?.absoluteString ?? ""
         window?.makeFirstResponder(field)
+        field.stringValue = url?.absoluteString ?? ""
         field.currentEditor()?.selectAll(nil)
         updateIcon(); updateFill()
     }
@@ -137,6 +145,7 @@ final class AddressBar: NSView, NSTextFieldDelegate {
         if sel == #selector(NSResponder.cancelOperation(_:)) {
             window?.makeFirstResponder(nil)
             onEndEditing?()
+            onCancel?()
             return true
         }
         return false
@@ -146,5 +155,15 @@ final class AddressBar: NSView, NSTextFieldDelegate {
         let text = field.stringValue.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return }
         onSubmit?(text)
+    }
+}
+
+/// The address text field; tells the bar when it takes the keyboard, however that happened.
+final class AddressField: NSTextField {
+    var onFocus: (() -> Void)?
+    override func becomeFirstResponder() -> Bool {
+        let wasEditing = currentEditor() != nil
+        if !wasEditing { onFocus?() }
+        return super.becomeFirstResponder()
     }
 }

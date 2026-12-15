@@ -72,7 +72,7 @@ enum Schema {
     static let actions = [
         "new-tab", "close-tab", "reopen-closed-tab", "reload", "hard-reload", "back", "forward",
         "focus-address", "command-bar", "toggle-sidebar", "next-tab", "previous-tab",
-        "next-space", "previous-space", "goto-space:N", "pin-tab", "reload-config", "open-config", "open-settings",
+        "next-space", "previous-space", "goto-space:N", "goto-tab:N", "last-tab", "pin-tab", "reload-config", "open-config", "open-settings",
         "zoom-in", "zoom-out", "zoom-reset", "copy-url", "import-arc", "find",
         "new-window", "new-folder",
         "unbind",
@@ -304,6 +304,8 @@ enum Schema {
                       "cmd+alt+right=next-space", "cmd+alt+left=previous-space",
                       "ctrl+1=goto-space:1", "ctrl+2=goto-space:2", "ctrl+3=goto-space:3",
                       "ctrl+4=goto-space:4", "ctrl+5=goto-space:5",
+                      "cmd+1=goto-tab:1", "cmd+2=goto-tab:2", "cmd+3=goto-tab:3", "cmd+4=goto-tab:4",
+                      "cmd+5=goto-tab:5", "cmd+6=goto-tab:6", "cmd+7=goto-tab:7", "cmd+8=goto-tab:8", "cmd+9=last-tab",
                       "cmd+d=pin-tab", "cmd+shift+comma=reload-config", "cmd+comma=open-settings",
                       "cmd+equal=zoom-in", "cmd+minus=zoom-out", "cmd+0=zoom-reset",
                       "cmd+shift+c=copy-url", "cmd+f=find", "cmd+n=new-window",
@@ -376,8 +378,8 @@ enum Schema {
            !(c.key.hasPrefix("f") && c.key.count > 1) {
             return "keybind \"\(v[..<eq])\" needs cmd, ctrl or alt (plain keys would eat typing)"
         }
-        if action.hasPrefix("goto-space:") {
-            return Int(action.dropFirst("goto-space:".count)).map { $0 >= 1 ? nil : "space number starts at 1" } ?? "goto-space needs a number"
+        for kind in ["space", "tab"] where action.hasPrefix("goto-\(kind):") {
+            return Int(action.dropFirst("goto-\(kind):".count)).map { $0 >= 1 ? nil : "\(kind) number starts at 1" } ?? "goto-\(kind) needs a number"
         }
         return actions.contains(action) ? nil : "unknown action \"\(action)\""
     }

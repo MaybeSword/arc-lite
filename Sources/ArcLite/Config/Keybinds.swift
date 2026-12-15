@@ -61,6 +61,25 @@ struct KeyCombo: Hashable {
         self.init(modifiers: mods.rawValue, key: key)
     }
 
+    /// The menu key equivalent for this combo (shown in menus; nil for keys menus can't show).
+    var menuEquivalent: (key: String, modifiers: NSEvent.ModifierFlags)? {
+        let special: [String: Int] = ["left": NSLeftArrowFunctionKey, "right": NSRightArrowFunctionKey,
+                                      "up": NSUpArrowFunctionKey, "down": NSDownArrowFunctionKey,
+                                      "home": NSHomeFunctionKey, "end": NSEndFunctionKey,
+                                      "pageup": NSPageUpFunctionKey, "pagedown": NSPageDownFunctionKey]
+        let text: [String: String] = ["tab": "\t", "enter": "\r", "escape": "\u{1b}", "delete": "\u{8}"]
+        let s: String
+        if let c = special[key], let u = UnicodeScalar(c) { s = String(Character(u)) }
+        else if let t = text[key] { s = t }
+        else if key.count > 1, key.hasPrefix("f"), let n = Int(key.dropFirst()), let u = UnicodeScalar(NSF1FunctionKey + n - 1) { s = String(Character(u)) }
+        else if key.count == 1 { s = key }
+        else { return nil }
+        return (s, NSEvent.ModifierFlags(rawValue: modifiers))
+    }
+
+    /// Orders combos so a menu shows the same one each time: fewer modifiers first.
+    var sortKey: String { "\(NSEvent.ModifierFlags(rawValue: modifiers).intersection(Self.relevant).rawValue.nonzeroBitCount)\(modifiers)\(key)" }
+
     static let unshifted: [String: String] = ["<": ",", ">": ".", "?": "/", "|": "\\", ":": ";", "\"": "'",
                                               "_": "-", "+": "=", "~": "`", "{": "[", "}": "]",
                                               "!": "1", "@": "2", "#": "3", "$": "4", "%": "5",

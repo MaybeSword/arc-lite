@@ -126,6 +126,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     }
 
     private func browserWindow(for nsWindow: NSWindow?) -> BrowserWindow? { windows.first { $0.window === nsWindow } }
+    func owns(_ nsWindow: NSWindow?) -> Bool { browserWindow(for: nsWindow) != nil }
 
     func showWindow() {
         window.makeKeyAndOrderFront(nil)
@@ -238,7 +239,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         case "new-tab":
             let u = config.string("new-tab-url")
             if u.isEmpty { commandBar.show(newTab: true) } else { navigate(u, newTab: true) }
-        case "close-tab": if let t = activeTab { close(t) }
+        // With no tab left, Cmd-W closes the window (Arc, Safari).
+        case "close-tab": if let t = activeTab { close(t) } else { window.performClose(nil) }
         case "reopen-closed-tab":
             if let (url, name) = closedTabs.popLast() {
                 guard let si = spaces.firstIndex(where: { $0.spec.name == name }) else {
@@ -262,7 +264,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             // Toggling is a session override of sidebar-auto-hide; the config value wins again on reload.
             ConfigManager.shared.overrideForSession("sidebar-auto-hide", cfgAuto ? "true" : "false")
         case "next-tab", "previous-tab":
-            let tabs = activeSpace.pinned + activeSpace.today.reversed()
+            let tabs = sidebarOrder(activeSpace)
             guard !tabs.isEmpty else { return }
             let i = tabs.firstIndex { $0.id == current.selectedID(in: activeSpace) } ?? 0
             select(tabs[(i + (action == "next-tab" ? 1 : -1) + tabs.count) % tabs.count])
@@ -282,12 +284,20 @@ final class BrowserController: NSObject, NSWindowDelegate {
             }
         case "import-arc": importArc()
         case "find": commandBar.show(newTab: false, find: true)
+        case "last-tab": if let t = sidebarOrder(activeSpace).last { select(t) }
         default:
+            if action.hasPrefix("goto-tab:"), let n = Int(action.dropFirst("goto-tab:".count)), n >= 1 {
+                let tabs = sidebarOrder(activeSpace)
+                if n <= tabs.count { select(tabs[n - 1]) }
+            }
             if action.hasPrefix("goto-space:"), let n = Int(action.dropFirst("goto-space:".count)), n >= 1, n <= spaces.count {
                 switchSpace(to: n - 1)
             }
         }
     }
+
+    /// Tabs top to bottom as the sidebar lists them: pinned, then Today newest first.
+    private func sidebarOrder(_ s: Space) -> [Tab] { s.pinned + s.today.reversed() }
 
     private var settingsWindow: SettingsWindow?
 
@@ -353,31 +363,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     /// Turns typed text into a URL, or a search URL. Returns (url, isSearch).
     func resolveInput(_ text: String) -> (URL?, Bool) {
-        let t = text.trimmingCharacters(in: .whitespaces)
-        if let u = URL(string: t), let s = u.scheme?.lowercased(), ["http", "https", "file", "about", "data"].contains(s) { return (u, false) }
-        if !t.contains(" ") {
-            if t.lowercased().hasPrefix("localhost") || t.hasPrefix("[") || t.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?(/.*)?$"#, options: .regularExpression) != nil {
-                return (URL(string: "http://" + t), false)
-            }
-            if t.range(of: #"^[^\s/]+\.[a-z]{2,}(:\d+)?(/.*)?$"#, options: [.regularExpression, .caseInsensitive]) != nil {
-                return (URL(string: "https://" + t), false)
-            }
-        }
-        // Keyword engines: "gh swift".
-        var engines: [String: String] = [:]
-        var defaultEngine = "https://www.google.com/search?q={query}"
-        var foundDefault = false
-        for e in config.all("search-engine") {
-            let p = e.split(separator: ",", maxSplits: 1).map(String.init)
-            if p.count == 2 && !e.hasPrefix("http") { engines[p[0].lowercased()] = p[1] }
-            else if !foundDefault { defaultEngine = e; foundDefault = true }
-        }
-        var tmpl = defaultEngine, q = t
-        if let sp = t.firstIndex(of: " "), let e = engines[t[..<sp].lowercased()] {
-            tmpl = e; q = String(t[t.index(after: sp)...])
-        }
-        let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#")))
-        return (URL(string: tmpl.replacingOccurrences(of: "{query}", with: enc ?? q)), true)
+        let r = InputResolver.resolve(text, engines: config.all("search-engine"))
+        return (r.url, r.isSearch)
     }
 
     func navigate(_ text: String, newTab: Bool) {
@@ -815,6 +802,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         w.navigationDelegate = self
         w.uiDelegate = self
         w.allowsBackForwardNavigationGestures = true
+        w.allowsMagnification = true
         w.isInspectable = config.bool("developer-extras")
         let ua = config.string("user-agent")
         if !ua.isEmpty { w.customUserAgent = ua }

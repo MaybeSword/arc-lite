@@ -18,6 +18,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     private let field = NSTextField()
     private let divider = NSView()
     private let results = FlippedStack()
+    private let resultsScroll = NSScrollView()
     private var items: [Item] = []
     private var selected = 0
     /// true = opening a new tab; false = changing the current tab.
@@ -55,7 +56,13 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         results.orientation = .vertical
         results.alignment = .leading
         results.spacing = 0
-        for v in [searchIcon, field, divider, results] as [NSView] { surface.content.addSubview(v) }
+        resultsScroll.drawsBackground = false
+        resultsScroll.hasVerticalScroller = true
+        resultsScroll.autohidesScrollers = true
+        resultsScroll.scrollerStyle = .overlay
+        resultsScroll.automaticallyAdjustsContentInsets = false
+        resultsScroll.documentView = results
+        for v in [searchIcon, field, divider, resultsScroll] as [NSView] { surface.content.addSubview(v) }
         isHidden = true
     }
 
@@ -68,9 +75,9 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         super.layout()
         let w = min(style.commandBarWidth, bounds.width - 40)
         let rowsH = items.isEmpty ? 0 : CGFloat(items.count) * rowHeight + 13
-        let h = fieldHeight + rowsH
-        // Spotlight sits a little above the vertical middle.
+        // Spotlight sits a little above the vertical middle; in a short window the results scroll.
         let top = bounds.height * 0.2
+        let h = max(fieldHeight, min(fieldHeight + rowsH, bounds.height - top - 16))
         panel.frame = NSRect(x: ((bounds.width - w) / 2).rounded(), y: (bounds.height - top - h).rounded(), width: w, height: h)
         surface.frame = panel.bounds
         let c = surface.content.bounds
@@ -82,7 +89,9 @@ final class CommandBar: NSView, NSTextFieldDelegate {
                              width: c.width - searchIcon.frame.maxX - pad * 1.3, height: fh)
         divider.frame = NSRect(x: 0, y: c.height - fieldHeight, width: c.width, height: 1)
         divider.isHidden = items.isEmpty
-        results.frame = NSRect(x: 6, y: 6, width: c.width - 12, height: max(0, c.height - fieldHeight - 7))
+        resultsScroll.frame = NSRect(x: 6, y: 6, width: c.width - 12, height: max(0, c.height - fieldHeight - 7))
+        results.frame = NSRect(x: 0, y: 0, width: resultsScroll.contentSize.width, height: CGFloat(items.count) * rowHeight)
+        scrollSelectionIntoView()
     }
 
     // Click outside the panel closes the bar.
@@ -90,7 +99,9 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         if !panel.frame.contains(convert(event.locationInWindow, from: nil)) { hide() }
     }
 
-    var isOpen: Bool { !isHidden }
+    /// Open as far as the user is concerned; false as soon as hide() starts, before the fade ends,
+    /// so the page a command shows takes the keyboard.
+    private(set) var isOpen = false
 
     /// `selectAll: false` puts the cursor after `text` (a "history: " prefix to type after).
     func show(newTab: Bool, text: String = "", find: Bool = false, selectAll: Bool = true) {
@@ -103,6 +114,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         let text = find ? lastFind : text
         let wasHidden = isHidden
         isHidden = false
+        isOpen = true
         // Reopened during a fade-out: cancel the fade.
         if !wasHidden { panel.alphaValue = 1 }
         field.stringValue = text
@@ -122,13 +134,17 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     }
 
     func hide() {
-        guard !isHidden else { return }
-        window?.makeFirstResponder(host.activeTab?.webView)
+        guard isOpen else { return }
+        isOpen = false
+        host.restoreContentFocus()
         let gen = generation
         style.animate({ [self] in panel.animator().alphaValue = 0 }) { [weak self] in
             guard let self, self.generation == gen else { return }
             self.isHidden = true
             self.panel.alphaValue = 1
+            // Drop the results so closed tabs are not kept alive by a hidden bar.
+            self.items = []
+            self.results.arrangedSubviews.forEach { $0.removeFromSuperview() }
         }
     }
 
@@ -162,6 +178,13 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         guard !items.isEmpty else { return }
         selected = (i + items.count) % items.count
         renderRows()
+        scrollSelectionIntoView()
+    }
+
+    private func scrollSelectionIntoView() {
+        guard results.arrangedSubviews.indices.contains(selected) else { return }
+        let r = NSRect(x: 0, y: CGFloat(selected) * rowHeight, width: 1, height: rowHeight)
+        results.scrollToVisible(r)
     }
 
     private func refresh() {
@@ -196,16 +219,31 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             needsLayout = true
             return
         }
-        // A command with a word that starts the query goes first, so "reload c" + Enter runs it.
+        // "> query" lists only commands.
+        if lq.hasPrefix(">") {
+            let rest = String(lq.dropFirst()).trimmingCharacters(in: .whitespaces)
+            out = browser.commands().filter { rest.isEmpty || $0.title.lowercased().contains(rest) }
+            out.sort { Self.startsWord($0.title, rest) && !Self.startsWord($1.title, rest) }
+            items = Array(out.prefix(style.commandBarMaxResults))
+            selected = 0
+            renderRows()
+            needsLayout = true
+            return
+        }
+        // Enter opens or searches what was typed, unless it names a command exactly. Commands with a
+        // word that starts the query come right after, so "reload c", Down, Enter runs Reload Config.
         let commands = browser.commands().filter { lq.isEmpty || $0.title.lowercased().contains(lq) }
-        if lq.count >= 2 { out += commands.filter { Self.startsWord($0.title, lq) } }
+        let exact = commands.filter { $0.title.lowercased() == lq }
+        let promoted = lq.count >= 2 ? commands.filter { Self.startsWord($0.title, lq) && $0.title.lowercased() != lq } : []
+        out += exact
         if !q.isEmpty {
             let (url, isSearch) = browser.resolveInput(q)
             out.append(Item(title: isSearch ? "Search for “\(q)”" : "Open \(url?.absoluteString ?? q)",
                             subtitle: isSearch ? (url?.host ?? "") : "", icon: isSearch ? "search" : "globe") { [weak browser] in
-                browser?.navigate(q, newTab: newTab)
+                browser?.navigate(q, newTab: newTab || Self.commandHeld)
             })
         }
+        out += promoted
         // Open tabs across all Spaces.
         for (si, space) in browser.spaces.enumerated() {
             for tab in space.allTabs where !lq.isEmpty && (tab.displayTitle.lowercased().contains(lq) || (tab.url?.absoluteString.lowercased().contains(lq) ?? false)) {
@@ -222,7 +260,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             out += archiveItems(q, limit: n - h.count)
         }
         // Commands.
-        for c in commands where !(lq.count >= 2 && Self.startsWord(c.title, lq)) {
+        for c in commands where !exact.contains(where: { $0.title == c.title }) && !promoted.contains(where: { $0.title == c.title }) {
             out.append(c)
         }
         items = Array(out.prefix(style.commandBarMaxResults))
@@ -230,6 +268,9 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         renderRows()
         needsLayout = true
     }
+
+    /// Cmd-Enter (or Cmd-click) opens the result in a new tab.
+    static var commandHeld: Bool { NSEvent.modifierFlags.contains(.command) }
 
     /// The query starts the title or one of its words: "content bl" finds "Turn Content Blocking Off".
     static func startsWord(_ title: String, _ lq: String) -> Bool {
@@ -252,7 +293,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         return found.filter { !open.contains($0.url) && seen.insert($0.url).inserted }.prefix(limit).map { e in
             Item(title: e.title.isEmpty ? e.url : e.title,
                  subtitle: "History · \(e.space) · \(Self.ago.localizedString(for: e.lastVisit, relativeTo: Date()))",
-                 icon: "clock") { [weak browser] in browser?.navigate(e.url, newTab: newTab) }
+                 icon: "clock") { [weak browser] in browser?.navigate(e.url, newTab: newTab || Self.commandHeld) }
         }
     }
 

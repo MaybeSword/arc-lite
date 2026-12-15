@@ -106,7 +106,7 @@ final class BrowserWindow: NSObject {
                     w.autoresizingMask = [.width, .height]
                     content.addSubview(w)
                     owner?.showActiveTab()
-                    if commandBar.isHidden && sidebar.address.currentEditor() == nil && peek == nil { window.makeFirstResponder(w) }
+                    if !commandBar.isOpen && sidebar.address.currentEditor() == nil && peek == nil { window.makeFirstResponder(w) }
                 }
             }
         }
@@ -217,8 +217,16 @@ final class BrowserWindow: NSObject {
         guard let p = peek else { return nil }
         peek = nil
         p.disappear()
-        if commandBar.isHidden { window.makeFirstResponder(activeTab?.webView) }
+        if !commandBar.isOpen { restoreContentFocus() }
         return p.webView
+    }
+
+    /// Gives the keyboard back to the page this window shows: the Peek card if one is up, else the
+    /// active tab's page if it is in this window (not one shown in another window).
+    func restoreContentFocus() {
+        if let p = peek { window.makeFirstResponder(p.webView); return }
+        if let w = activeTab?.webView, w.window === window { window.makeFirstResponder(w) }
+        else { window.makeFirstResponder(nil) }
     }
 }
 

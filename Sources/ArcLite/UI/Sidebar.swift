@@ -13,6 +13,8 @@ final class SidebarView: NSView {
     private let scroll = NSScrollView()
     private let list = FlippedStack()
     private let switcher = NSStackView()
+    /// Scrolls the switcher sideways when there are more Spaces than fit.
+    private let switcherScroll = NSScrollView()
     private var sidebarButton: ToolbarButton!
     private var backButton: ToolbarButton!
     private var forwardButton: ToolbarButton!
@@ -54,10 +56,12 @@ final class SidebarView: NSView {
 
         addressBar.onSubmit = { [weak self] text in
             guard let self else { return }
-            self.browser.navigate(text, newTab: self.host.activeTab == nil)
-            self.window?.makeFirstResponder(self.host.activeTab?.webView)
+            // Cmd-Enter opens a new tab.
+            self.browser.navigate(text, newTab: self.host.activeTab == nil || CommandBar.commandHeld)
+            self.host.restoreContentFocus()
         }
         addressBar.onEndEditing = { [weak self] in self?.updateAddress() }
+        addressBar.onCancel = { [weak self] in self?.host.restoreContentFocus() }
 
         spaceTitle.lineBreakMode = .byTruncatingTail
 
@@ -77,8 +81,14 @@ final class SidebarView: NSView {
 
         switcher.orientation = .horizontal
         switcher.spacing = 6
+        switcherScroll.drawsBackground = false
+        switcherScroll.hasHorizontalScroller = false
+        switcherScroll.hasVerticalScroller = false
+        switcherScroll.verticalScrollElasticity = .none
+        switcherScroll.automaticallyAdjustsContentInsets = false
+        switcherScroll.documentView = switcher
 
-        for v in [leftGroup!, navGroup!, addressBar, spaceTitle, scroll, switcher] as [NSView] { addSubview(v) }
+        for v in [leftGroup!, navGroup!, addressBar, spaceTitle, scroll, switcherScroll] as [NSView] { addSubview(v) }
         list.addSubview(dropLine)
         NSLayoutConstraint.activate([
             list.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
@@ -115,7 +125,13 @@ final class SidebarView: NSView {
         y = spaceTitle.frame.maxY + (pad * 0.6).rounded()
         let bottom = bounds.height - pad - h
         let sw = switcher.fittingSize.width
-        switcher.frame = NSRect(x: ((w - sw) / 2).rounded(), y: bottom, width: sw, height: h)
+        let vw = min(sw, max(0, w - pad))
+        switcherScroll.frame = NSRect(x: ((w - vw) / 2).rounded(), y: bottom, width: vw, height: h)
+        switcher.frame = NSRect(x: 0, y: 0, width: sw, height: h)
+        if sw > vw, let b = switcher.arrangedSubviews.first(where: { ($0 as? SpaceButton)?.tag == host.spaceIndex }) {
+            switcher.layoutSubtreeIfNeeded()
+            b.scrollToVisible(b.bounds.insetBy(dx: -8, dy: 0))
+        }
         scroll.frame = NSRect(x: pad / 2, y: y, width: w - pad, height: max(0, bottom - pad / 2 - y))
     }
 
@@ -685,7 +701,11 @@ final class TabRow: DraggableRow {
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
     override func clicked(count: Int) { if count == 1 { browser.select(tab, in: host) } }
-    override func otherMouseUp(with event: NSEvent) { browser.close(tab) }
+    // Middle-click closes; other extra buttons (Back, Forward on a mouse) must not.
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { super.otherMouseUp(with: event); return }
+        browser.close(tab)
+    }
     @objc private func closeTab() { browser.close(tab) }
 
     private var space: Space? { browser.spaces.first { $0.allTabs.contains { $0 === tab } } }
@@ -694,6 +714,7 @@ final class TabRow: DraggableRow {
         let m = NSMenu()
         m.addItem(withTitle: tab.pinned ? "Unpin" : "Pin", action: #selector(togglePin), keyEquivalent: "").target = self
         m.addItem(withTitle: "Copy Link", action: #selector(copyLink), keyEquivalent: "").target = self
+        if tab.url != nil { m.addItem(withTitle: "Duplicate", action: #selector(duplicate), keyEquivalent: "").target = self }
         if tab.webView != nil {
             m.addItem(withTitle: "Unload from Memory", action: #selector(unload), keyEquivalent: "").target = self
         }
@@ -733,6 +754,7 @@ final class TabRow: DraggableRow {
         NSPasteboard.general.setString(tab.url?.absoluteString ?? "", forType: .string)
     }
     @objc private func unload() { browser.discard(tab) }
+    @objc private func duplicate() { if let space, let u = tab.url { browser.openTab(url: u, in: space) } }
     @objc private func addToNewFolder() { if let space { browser.newFolder(in: space, holding: tab.id) } }
     @objc private func moveToFolder(_ sender: NSMenuItem) {
         guard let space else { return }
@@ -851,12 +873,12 @@ final class FolderRow: DraggableRow, NSTextFieldDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         if sel == #selector(NSResponder.cancelOperation(_:)) {
             finishRename(commit: false)
-            window?.makeFirstResponder(host.activeTab?.webView)
+            host.restoreContentFocus()
             return true
         }
         if sel == #selector(NSResponder.insertNewline(_:)) {
             finishRename(commit: true)
-            window?.makeFirstResponder(host.activeTab?.webView)
+            host.restoreContentFocus()
             return true
         }
         return false
