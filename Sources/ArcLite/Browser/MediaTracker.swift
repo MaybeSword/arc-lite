@@ -3,6 +3,8 @@ import WebKit
 /// Tracks whether a page is playing audible media, so the lifecycle never freezes or discards it.
 /// A tiny user script in every frame reports changes of "is any unmuted <audio>/<video> playing"
 /// through a script message. Each frame has a random id; a tab is playing while any frame says so.
+/// The same script reports typed but unsent input ({id, dirty}), so such a tab is never discarded
+/// or archived: text typed into a field (or an editable area) since the last submit or page load.
 enum MediaTracker {
     static let handlerName = "arcliteMedia"
 
@@ -22,8 +24,19 @@ enum MediaTracker {
       const schedule = () => { if (!timer) timer = setTimeout(report, 250); };
       for (const e of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange'])
         document.addEventListener(e, schedule, true);
+      let dirty = false;
+      const skip = ['button','submit','reset','checkbox','radio','range','color','file','image','hidden','search','password'];
+      const setDirty = (v) => { if (v === dirty) return; dirty = v;
+        try { window.webkit.messageHandlers.\(handlerName).postMessage({ id, dirty: v }); } catch (e) {} };
+      document.addEventListener('input', (e) => {
+        const t = e.target;
+        if (!e.isTrusted || !t) return;
+        if ((t.tagName === 'INPUT' && !skip.includes((t.type || '').toLowerCase())) || t.tagName === 'TEXTAREA' || t.isContentEditable) setDirty(true);
+      }, true);
+      document.addEventListener('submit', () => setDirty(false), true);
       addEventListener('pagehide', () => { if (last) { last = false;
-        try { window.webkit.messageHandlers.\(handlerName).postMessage({ id, playing: false }); } catch (e) {} } });
+        try { window.webkit.messageHandlers.\(handlerName).postMessage({ id, playing: false }); } catch (e) {} }
+        setDirty(false); });
     })();
     """, injectionTime: .atDocumentStart, forMainFrameOnly: false)
 
@@ -41,6 +54,12 @@ enum MediaTracker {
     static func uninstall(from ucc: WKUserContentController) {
         ucc.removeAllScriptMessageHandlers()
         ucc.removeAllUserScripts()
+    }
+
+    /// Parses an unsent-input report into (frame id, dirty).
+    static func parseDirty(_ body: Any) -> (String, Bool)? {
+        guard let d = body as? [String: Any], let id = d["id"] as? String, let v = d["dirty"] as? Bool else { return nil }
+        return (id, v)
     }
 
     /// Parses a message into (frame id, playing).

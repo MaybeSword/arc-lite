@@ -106,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let closeWindow = item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
         sub("File", [
             act("New Tab", "new-tab"), act("New Window", "new-window"), act("Open Location…", "focus-address"), .separator(),
-            act("Close Tab", "close-tab"), closeWindow, act("Reopen Closed Tab", "reopen-closed-tab"),
+            act("Close Tab", "close-tab"), closeWindow, act("Reopen Closed Tab", "reopen-closed-tab"), act("Reopen Closed Window", "reopen-closed-window"),
         ])
         sub("Edit", [
             item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
@@ -189,5 +189,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openConfig() { ConfigManager.shared.openInEditor() }
     @objc private func openSettings() { browser?.showSettings() }
     @objc private func newWindow() { browser?.newWindow() }
+    @objc private func reopenClosedWindow() { browser?.reopenClosedWindow() }
     @objc private func reloadConfig() { ConfigManager.shared.reload(manual: true) }
 }

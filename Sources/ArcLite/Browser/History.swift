@@ -22,10 +22,17 @@ struct ArchivedTab: Codable, Equatable {
 /// History and archive files are written here, one at a time and in order.
 private let storeQueue = DispatchQueue(label: "dev.arclite.history-io", qos: .utility)
 
-private func write<T: Encodable>(_ value: T, to file: URL, what: String, sync: Bool) {
+private func write<T: Codable>(_ value: T, to file: URL, what: String, sync: Bool) {
     let job = {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        do { try enc.encode(value).write(to: file, options: .atomic) } catch { Log.write("\(what): cannot save \(file.path): \(error)") }
+        do {
+            let data = try enc.encode(value)
+            SafeFile.rotateBackup(file, now: Date(), every: 3600) { u in
+                let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+                return (try? Data(contentsOf: u)).flatMap { try? dec.decode(T.self, from: $0) } != nil
+            }
+            try data.write(to: file, options: .atomic)
+        } catch { Log.write("\(what): cannot save \(file.path): \(error)") }
     }
     if sync { storeQueue.sync(execute: job) } else { storeQueue.async(execute: job) }
 }
@@ -56,14 +63,19 @@ final class HistoryStore {
     private var index: [String: Int] = [:]
     let file: URL?
     var maxEntries: Int
+    /// New visits are recorded (the history option). Off keeps what is already saved.
+    var recording = true
+    /// history.json could not be read or set aside: never save over it this run.
+    private(set) var saveBlocked = false
     private var saveWork: DispatchWorkItem?
 
     init(file: URL?, maxEntries: Int = 10_000) {
         self.file = file
         self.maxEntries = maxEntries
-        if let file, let d = try? Data(contentsOf: file) {
-            let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-            entries = (try? dec.decode([HistoryEntry].self, from: d)) ?? []
+        if let file {
+            let r = SafeFile.loadJSON([HistoryEntry].self, from: file, what: "history")
+            entries = r.value ?? []
+            saveBlocked = r.blocked
             reindex()
         }
     }
@@ -77,7 +89,7 @@ final class HistoryStore {
 
     /// Records a visit. Only web pages and local files count, not about: or data: pages.
     func record(url: URL, title: String, space: String, at date: Date = Date()) {
-        guard maxEntries > 0, let s = url.scheme?.lowercased(), ["http", "https", "file"].contains(s) else { return }
+        guard recording, maxEntries > 0, let s = url.scheme?.lowercased(), ["http", "https", "file"].contains(s) else { return }
         let u = url.absoluteString
         if let i = index[Self.key(u, space)] {
             entries[i].visits += 1
@@ -129,6 +141,24 @@ final class HistoryStore {
         scheduleSave()
     }
 
+    /// A Space was renamed: its pages follow it.
+    func renameSpace(from old: String, to new: String) {
+        guard entries.contains(where: { $0.space == old }) else { return }
+        for i in entries.indices where entries[i].space == old { entries[i].space = new }
+        // Merge pages the new name already had.
+        var seen: [String: Int] = [:], out: [HistoryEntry] = []
+        for e in entries {
+            let k = Self.key(e.url, e.space)
+            if let j = seen[k] {
+                out[j].visits += e.visits
+                if e.lastVisit > out[j].lastVisit { out[j].lastVisit = e.lastVisit; out[j].title = e.title }
+            } else { seen[k] = out.count; out.append(e) }
+        }
+        entries = out
+        reindex()
+        scheduleSave()
+    }
+
     func scheduleSave() {
         guard file != nil else { return }
         saveWork?.cancel()
@@ -140,7 +170,7 @@ final class HistoryStore {
     /// `sync` waits for the write (at quit).
     func saveNow(sync: Bool = false) {
         saveWork?.cancel()
-        guard let file else { return }
+        guard let file, !saveBlocked else { return }
         write(entries, to: file, what: "history", sync: sync)
     }
 }
@@ -152,23 +182,42 @@ final class ArchiveStore {
     var maxEntries: Int
     /// Seconds an archived tab is kept. 0 = forever.
     var keep: TimeInterval
+    /// archive.json could not be read or set aside: never save over it this run.
+    private(set) var saveBlocked = false
 
     init(file: URL?, maxEntries: Int = 2_000, keep: TimeInterval = 30 * 86_400) {
         self.file = file
         self.maxEntries = maxEntries
         self.keep = keep
-        if let file, let d = try? Data(contentsOf: file) {
-            let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-            tabs = (try? dec.decode([ArchivedTab].self, from: d)) ?? []
+        if let file {
+            let r = SafeFile.loadJSON([ArchivedTab].self, from: file, what: "archive")
+            tabs = r.value ?? []
+            saveBlocked = r.blocked
         }
     }
 
-    func add(url: URL, title: String, space: String, auto: Bool, at date: Date = Date()) {
-        guard maxEntries > 0, let s = url.scheme?.lowercased(), ["http", "https", "file"].contains(s) else { return }
+    /// Whether a page can be archived (callers must not drop a tab the archive would not keep).
+    func accepts(_ url: URL) -> Bool {
+        guard maxEntries > 0, let s = url.scheme?.lowercased() else { return false }
+        return ["http", "https", "file"].contains(s)
+    }
+
+    /// Returns false if the page was not archived (archive off, or not a web page or file).
+    @discardableResult
+    func add(url: URL, title: String, space: String, auto: Bool, at date: Date = Date()) -> Bool {
+        guard accepts(url) else { return false }
         // The same page closed again replaces the older entry.
         tabs.removeAll { $0.url == url.absoluteString && $0.space == space }
         tabs.append(ArchivedTab(url: url.absoluteString, title: title, space: space, closedAt: date, auto: auto))
         prune(now: date)
+        save()
+        return true
+    }
+
+    /// A Space was renamed: its archived tabs follow it.
+    func renameSpace(from old: String, to new: String) {
+        guard tabs.contains(where: { $0.space == old }) else { return }
+        for i in tabs.indices where tabs[i].space == old { tabs[i].space = new }
         save()
     }
 
@@ -195,7 +244,7 @@ final class ArchiveStore {
     }
 
     func save(sync: Bool = false) {
-        guard let file else { return }
+        guard let file, !saveBlocked else { return }
         write(tabs, to: file, what: "archive", sync: sync)
     }
 }

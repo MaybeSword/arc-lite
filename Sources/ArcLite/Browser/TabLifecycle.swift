@@ -23,18 +23,21 @@ enum TabLifecycle {
         var playingMedia: Bool? = nil
         /// Camera, microphone or screen capture is on.
         var capturing: Bool = false
+        /// The page has typed input not yet sent (MediaTracker's dirty report).
+        var unsavedInput: Bool = false
 
         init(id: UUID = UUID(), lastActive: Date, loadedAt: Date? = nil, pinned: Bool = false, loaded: Bool = true,
              frozen: Bool = false, host: String? = nil, isActive: Bool = false, isSpaceSelection: Bool = false,
-             playingMedia: Bool? = nil, capturing: Bool = false) {
+             playingMedia: Bool? = nil, capturing: Bool = false, unsavedInput: Bool = false) {
             self.id = id; self.lastActive = lastActive; self.loadedAt = loadedAt; self.pinned = pinned
             self.loaded = loaded; self.frozen = frozen; self.host = host; self.isActive = isActive
             self.isSpaceSelection = isSpaceSelection; self.playingMedia = playingMedia; self.capturing = capturing
+            self.unsavedInput = unsavedInput
         }
 
         var lastUsed: Date { max(lastActive, loadedAt ?? .distantPast) }
         /// Busy tabs are never frozen, discarded or archived.
-        var busy: Bool { playingMedia == true || capturing }
+        var busy: Bool { playingMedia == true || capturing || unsavedInput }
     }
 
     /// Config values. Durations are seconds; 0 disables that stage.

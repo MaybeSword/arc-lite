@@ -33,9 +33,16 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var popupOpeners: [ObjectIdentifier: UUID] = [:]
     /// When a Peek page last crashed and was reloaded.
     private var peekCrashReloads: [ObjectIdentifier: Date] = [:]
-    /// Closed Today tabs by Space name, so a reopen never lands in another Space's cookie jar.
-    private var closedTabs: [(URL, String)] = []
+    /// Closed Today tabs by Space name, so a reopen never lands in another Space's cookie jar, with
+    /// their back/forward history (WKWebView.interactionState) when the page was loaded.
+    private var closedTabs: [(url: URL, space: String, title: String, interaction: Any?)] = []
+    /// Closed windows (not the last one, which stays hidden), newest last.
+    private var closedWindows: [SavedState.SavedWindow] = []
     private var saveWork: DispatchWorkItem?
+    /// When the oldest unsaved change was made: saves wait at most 5 s for changes to settle.
+    private var savePendingSince: Date?
+    /// The last session save failed (the user was told; cleared by the next good save).
+    private var saveFailed = false
     private var faviconCache: [String: NSImage] = [:]
     /// Separate data stores are fixed at launch (space-separate-cookies needs a restart).
     private let separateCookies: Bool
@@ -55,7 +62,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         (state, unreadableStateBackup) = SavedState.load(from: SavedState.url)
         super.init()
 
-        let first = BrowserWindow(browser: self, autosave: true)
+        // A --config run keeps its window frame in its own state.json, not the real profile's defaults.
+        let first = BrowserWindow(browser: self, autosave: ConfigManager.overridePath == nil)
         first.window.delegate = self
         windows = [first]
         current = first
@@ -70,6 +78,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
         syncSpaces()
         restoreSession()
+        restoreWindows()
         apply(config: config, changed: Set(Schema.options.map(\.key)))
         installKeyMonitor()
         installMouseMonitor()
@@ -134,7 +143,14 @@ final class BrowserController: NSObject, NSWindowDelegate {
         if activeTab == nil && config.string("startup-url").isEmpty { commandBar.show(newTab: true) }
         if let b = unreadableStateBackup {
             unreadableStateBackup = nil
-            showNotice("Could not read the saved session; a copy is at \(b.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
+            showNotice((state.restoredFromBackup ? "Could not read the saved session; restored the backup. " : "Could not read the saved session; ")
+                       + "a copy is at \(b.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))")
+        } else if state.restoredFromBackup && !savedBlockedNoticeShown {
+            savedBlockedNoticeShown = true
+            showNotice("The saved session was missing; restored it from the backup")
+        } else if (history.saveBlocked || archive.saveBlocked) && !savedBlockedNoticeShown {
+            savedBlockedNoticeShown = true
+            showNotice("Could not read history or archive; it will not be saved this time (see log)")
         } else if state.saveBlocked && !savedBlockedNoticeShown {
             savedBlockedNoticeShown = true
             showNotice("Could not read the saved session; tabs will not be saved this time (see log)")
@@ -145,7 +161,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private func apply(config c: Config, changed: Set<String>) {
         keymap = Keybinds.table(from: c)
-        history.maxEntries = c.bool("history") ? c.int("history-max-entries") : 0
+        // history = false stops recording but keeps what is saved; only Clear History deletes it.
+        history.recording = c.bool("history")
+        history.maxEntries = c.int("history-max-entries")
         history.prune()
         archive.maxEntries = c.int("archive-max-entries")
         archive.keep = c.duration("archive-keep")
@@ -185,11 +203,25 @@ final class BrowserController: NSObject, NSWindowDelegate {
         // Record the current tabs first, so a Space removed from the config (or renamed while typing)
         // gets its tabs back when it reappears instead of being saved over as empty.
         if !initial { saveNow() }
-        let activeNames = initial ? [state.activeSpace] : windows.map { Optional($0.activeSpace.spec.name) }
-        let old = Dictionary(spaces.map { ($0.spec.name, $0) }, uniquingKeysWith: { a, _ in a })
+        var activeNames = initial ? [state.activeSpace] : windows.map { Optional($0.activeSpace.spec.name) }
+        var old = Dictionary(spaces.map { ($0.spec.name, $0) }, uniquingKeysWith: { a, _ in a })
+        // A renamed Space keeps its tabs, history and website data (logins).
+        let previous = initial ? (state.spaceOrder ?? []) : spaces.map(\.spec.name)
+        if let (from, to) = SavedState.detectRename(old: previous, new: specs.map(\.name)) {
+            Log.write("spaces: \(from) renamed to \(to)")
+            state.renameSpace(from: from, to: to)
+            history.renameSpace(from: from, to: to)
+            archive.renameSpace(from: from, to: to)
+            for i in closedTabs.indices where closedTabs[i].space == from { closedTabs[i].space = to }
+            for i in closedWindows.indices where closedWindows[i].space == from { closedWindows[i].space = to }
+            if let s = old.removeValue(forKey: from) { old[to] = s }
+            activeNames = activeNames.map { $0 == from ? to : $0 }
+        }
         spaces = specs.map { spec in
-            if let s = old[spec.name] ?? removedSpaces.removeValue(forKey: spec.name) { s.spec = spec; return s }
-            let s = Space(spec: spec)
+            if let s = old[spec.name] ?? removedSpaces.removeValue(forKey: spec.name) {
+                s.spec = spec; s.storeID = state.storeID(for: spec.name); return s
+            }
+            let s = Space(spec: spec, storeID: state.storeID(for: spec.name))
             if !initial { restoreTabs(into: s) }
             return s
         }
@@ -200,7 +232,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             removedSpaces[name] = s
         }
         for (w, name) in zip(windows, activeNames) { w.spaceIndex = spaces.firstIndex { $0.spec.name == name } ?? 0 }
-        if !initial { refreshWindows() }
+        if !initial { refreshWindows(); scheduleSave() }
     }
 
     private func installMouseMonitor() {
@@ -242,14 +274,20 @@ final class BrowserController: NSObject, NSWindowDelegate {
         // With no tab left, Cmd-W closes the window (Arc, Safari).
         case "close-tab": if let t = activeTab { close(t) } else { window.performClose(nil) }
         case "reopen-closed-tab":
-            if let (url, name) = closedTabs.popLast() {
-                guard let si = spaces.firstIndex(where: { $0.spec.name == name }) else {
-                    showNotice("Can't reopen: the Space \(name) is gone"); return
+            if let c = closedTabs.popLast() {
+                guard let si = spaces.firstIndex(where: { $0.spec.name == c.space }) else {
+                    showNotice("Can't reopen: the Space \(c.space) is gone"); return
                 }
                 // Reopened, so it leaves the archive too.
-                if let a = archive.tabs.last(where: { $0.url == url.absoluteString && $0.space == name }) { archive.remove(a) }
-                switchSpace(to: si); openTab(url: url)
-            }
+                if let a = archive.tabs.last(where: { $0.url == c.url.absoluteString && $0.space == c.space }) { archive.remove(a) }
+                switchSpace(to: si)
+                let t = Tab(url: c.url, title: c.title)
+                // Back/forward history comes back with it (restoreInteraction, on load).
+                if let st = c.interaction { t.savedInteraction = (st, c.url) }
+                spaces[si].today.append(t)
+                select(t)
+            } else { showNotice("No closed tabs to reopen") }
+        case "reopen-closed-window": reopenClosedWindow()
         case "reload": if let t = activeTab { if t.webView == nil { select(t) } else { wv?.reload() } }
         case "hard-reload": wv?.reloadFromOrigin()
         case "back": wv?.goBack()
@@ -319,6 +357,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
             },
             .init(title: "Search Archive", subtitle: "Closed and archived tabs", icon: "archive") { [weak self] in
                 self?.commandBar.show(newTab: true, text: "archive: ", selectAll: false)
+            },
+            .init(title: "Reopen Closed Window", subtitle: "\(closedWindows.count) closed", icon: "reload") { [weak self] in
+                self?.reopenClosedWindow()
             },
             .init(title: "Clear History", subtitle: "\(history.entries.count) page(s)", icon: "trash") { [weak self] in
                 self?.history.clear(); self?.showNotice("History cleared")
@@ -407,8 +448,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         w.setSelected(tab.id, in: sp)
         sp.activeTabID = tab.id
         tab.lastActive = Date()
-        if tab.webView == nil { load(tab, in: sp) }
-        if tab.frozen { thaw(tab) }
+        ensureLoaded(tab, in: sp)
         if sp === w.activeSpace {
             closePeek(in: w)
             w.showActiveTab(steal: true)
@@ -417,9 +457,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
         scheduleSave()
     }
 
-    /// Loads a tab's page if it has none (a window is about to show it).
+    /// Every path that puts a tab on screen comes here: loads a discarded page and thaws a frozen one
+    /// (a Space switch shows its selected tab without going through select).
     func ensureLoaded(_ tab: Tab, in space: Space) {
         if tab.webView == nil { load(tab, in: space) }
+        if tab.frozen { thaw(tab) }
     }
 
     func switchSpace(to i: Int, in w: BrowserWindow? = nil) {
@@ -444,7 +486,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         } else {
             let keep = config.int("closed-tab-history")
             if remember, let u = tab.url {
-                if keep > 0 { closedTabs.append((u, sp.spec.name)) }
+                let st = config.bool("tab-discard-keep-history") ? (tab.webView?.interactionState ?? tab.savedInteraction?.state) : nil
+                if keep > 0 { closedTabs.append((u, sp.spec.name, tab.title, st)) }
                 archive.add(url: u, title: tab.title, space: sp.spec.name, auto: false)
             }
             if closedTabs.count > keep { closedTabs.removeFirst(closedTabs.count - keep) }
@@ -463,7 +506,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func reopen(_ a: ArchivedTab) {
         guard let u = URL(string: a.url) else { return }
         archive.remove(a)
-        closedTabs.removeAll { $0.0 == u && $0.1 == a.space }
+        closedTabs.removeAll { $0.url == u && $0.space == a.space }
         let sp = spaces.first { $0.spec.name == a.space } ?? activeSpace
         let t = openTab(url: u, in: sp)
         if t.title.isEmpty { t.title = a.title }
@@ -559,7 +602,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var dataStores: [UUID: WKWebsiteDataStore] = [:]
 
     private func dataStore(for space: Space) -> WKWebsiteDataStore {
-        guard let id = separateCookies ? space.spec.dataStoreID : SpaceSpec.sharedStoreID else { return .default() }
+        guard let id = separateCookies ? space.storeID : SpaceSpec.sharedStoreID else { return .default() }
         // One instance per identifier, so tabs of a Space share one in-memory session.
         if let s = dataStores[id] { return s }
         let s = WKWebsiteDataStore(forIdentifier: id)
@@ -567,7 +610,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
         return s
     }
 
-    private func load(_ tab: Tab, in space: Space) {
+    /// The configuration of every page ArcLite makes (tabs and Peek), so a Peek kept as a tab has
+    /// the same media and unsent-input tracking as any other tab.
+    private func makeConfiguration(for space: Space) -> WKWebViewConfiguration {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = dataStore(for: space)
         cfg.preferences.isElementFullscreenEnabled = true
@@ -576,7 +621,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
         userCSS.install(into: cfg.userContentController)
         for l in contentBlocker.lists { cfg.userContentController.add(l) }
         MediaTracker.install(on: cfg, handler: self)
-        let w = WKWebView(frame: current.content.bounds, configuration: cfg)
+        return cfg
+    }
+
+    private func load(_ tab: Tab, in space: Space) {
+        let w = WKWebView(frame: current.content.bounds, configuration: makeConfiguration(for: space))
         attach(w, to: tab)
         if !restoreInteraction(tab, into: w), let u = tab.url { w.open(u) }
     }
@@ -594,6 +643,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         tab.frozen = false
         tab.loadedAt = Date()
         tab.playingFrames = []
+        tab.dirtyFrames = []
         tab.observations = [
             w.observe(\.title, options: [.new]) { [weak self, weak tab] w, _ in
                 guard let tab, let t = w.title, !t.isEmpty else { return }
@@ -632,18 +682,25 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private func destroy(_ tab: Tab) {
         tab.observations = []
-        if let ucc = tab.webView?.configuration.userContentController,
-           !spaces.contains(where: { $0.allTabs.contains { $0 !== tab && $0.webView?.configuration.userContentController === ucc } }) {
-            // A popup shares its opener's controller, so only the last web view using it detaches it.
-            MediaTracker.uninstall(from: ucc)
-        }
+        if let w = tab.webView { releaseContentController(of: w) }
         if let w = tab.webView { popupOpeners[ObjectIdentifier(w)] = nil }
         tab.webView?.stopLoading()
         tab.webView?.removeFromSuperview()
+        LeakWatch.watch(tab.webView, what: "web view of closed tab \(tab.url?.host ?? "?")")
         tab.webView = nil
         tab.frozen = false
         tab.loadedAt = nil
         tab.playingFrames = []
+        tab.dirtyFrames = []
+    }
+
+    /// A popup shares its opener's controller, so only the last web view using it detaches it.
+    private func releaseContentController(of w: WKWebView) {
+        let ucc = w.configuration.userContentController
+        let others = spaces.flatMap(\.allTabs).compactMap(\.webView) + windows.compactMap { $0.peek?.webView }
+        if !others.contains(where: { $0 !== w && $0.configuration.userContentController === ucc }) {
+            MediaTracker.uninstall(from: ucc)
+        }
     }
 
     // MARK: Freezing and discarding (RAM)
@@ -700,7 +757,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                     id: t.id, lastActive: t.lastActive, loadedAt: t.loadedAt, pinned: t.pinned, loaded: w != nil,
                     frozen: t.frozen, host: t.url?.host, isActive: self.windows.contains { $0.activeTab === t },
                     isSpaceSelection: t.id == s.activeTabID || self.windows.contains { $0.selectedID(in: s) == t.id }, playingMedia: w == nil ? false : !t.playingFrames.isEmpty,
-                    capturing: capturing)
+                    capturing: capturing, unsavedInput: w != nil && !t.dirtyFrames.isEmpty)
                 return (info, t, s)
             }
         }
@@ -714,7 +771,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
             guard let (t, s) = byID[id] else { continue }
             switch action {
             case .archive:
-                if let u = t.url { archive.add(url: u, title: t.title, space: s.spec.name, auto: true) }
+                // Only a tab the archive kept is closed; with the archive off (or a page it can't keep)
+                // the tab stays, so it is never lost. An empty tab has nothing to keep.
+                let empty = t.url == nil || t.url?.absoluteString == "about:blank"
+                guard empty || t.url.map({ archive.add(url: $0, title: t.title, space: s.spec.name, auto: true) }) == true else { continue }
                 s.today.removeAll { $0 === t }; destroy(t); changed = true
             case .discard: unload(t); changed = true
             case .freeze: freezeTab(t)
@@ -738,13 +798,19 @@ final class BrowserController: NSObject, NSWindowDelegate {
         // Hidden web views are already timer-throttled by WebKit; also stop media and pause animations.
         w.pauseAllMediaPlayback()
         w.setAllMediaPlaybackSuspended(true)
-        w.evaluateJavaScript("document.getAnimations && document.getAnimations().forEach(a => a.pause())")
+        // Only running animations are paused and remembered (in ArcLite's own script world, out of the
+        // page's sight), so thawing never starts one the page had paused itself.
+        w.evaluateJavaScript("""
+            if (document.getAnimations) { window.__arclitePaused = document.getAnimations().filter(a => a.playState === 'running');
+            window.__arclitePaused.forEach(a => a.pause()); } 0
+            """, in: nil, in: .defaultClient) { _ in }
         t.frozen = true
     }
 
     private func thaw(_ t: Tab) {
         t.webView?.setAllMediaPlaybackSuspended(false)
-        t.webView?.evaluateJavaScript("document.getAnimations && document.getAnimations().forEach(a => a.play())")
+        t.webView?.evaluateJavaScript("(window.__arclitePaused || []).forEach(a => a.play()); window.__arclitePaused = null; 0",
+                                      in: nil, in: .defaultClient) { _ in }
         t.frozen = false
     }
 
@@ -789,16 +855,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     /// Shows a Peek card in the current window, with a web view WebKit made (a popup) or a new one for `url`.
     private func showPeek(_ given: WKWebView?, in space: Space, url: URL?) {
-        let w: WKWebView
-        if let given { w = given } else {
-            let cfg = WKWebViewConfiguration()
-            cfg.websiteDataStore = dataStore(for: space)
-            cfg.preferences.isElementFullscreenEnabled = true
-            cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
-            userCSS.install(into: cfg.userContentController)
-            for l in contentBlocker.lists { cfg.userContentController.add(l) }
-            w = WKWebView(frame: .zero, configuration: cfg)
-        }
+        let w = given ?? WKWebView(frame: .zero, configuration: makeConfiguration(for: space))
         w.navigationDelegate = self
         w.uiDelegate = self
         w.allowsBackForwardNavigationGestures = true
@@ -816,6 +873,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         guard let wv = (w ?? current).detachPeek() else { return }
         peekSpaces[ObjectIdentifier(wv)] = nil
         peekCrashReloads[ObjectIdentifier(wv)] = nil
+        releaseContentController(of: wv)
         wv.stopLoading()
         wv.navigationDelegate = nil
         wv.uiDelegate = nil
@@ -919,7 +977,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
             return t
         }
         s.root.items = []
-        if let tree = saved.pinnedTree {
+        // A damaged tree (a node that is neither tab nor folder, or tabs missing) falls back to the
+        // flat list saved beside it, so it never replaces pins that are still there.
+        if let tree = saved.usableTree {
             SavedState.restoreTree(tree, into: s.root) { make($0, pinned: true) }
         } else {
             SavedState.restoreFlat(saved.pinned, into: s.root) { make($0, pinned: true) }
@@ -928,14 +988,25 @@ final class BrowserController: NSObject, NSWindowDelegate {
         if let i = saved.activeIndex, s.allTabs.indices.contains(i) { s.activeTabID = s.allTabs[i].id }
     }
 
+    /// Saves 1 s after the last change, but no later than 5 s after the first unsaved one, so a page
+    /// that keeps changing its title can't hold off the save forever.
     func scheduleSave() {
+        let now = Date()
+        let since = savePendingSince ?? now
+        savePendingSince = since
         saveWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.saveNow() }
         saveWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+        let delay = max(0, min(1, 5 - now.timeIntervalSince(since)))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
     }
 
-    func saveNow() {
+    /// Returns false if the session could not be written (the user is told once per failure streak).
+    @discardableResult
+    func saveNow() -> Bool {
+        saveWork?.cancel()
+        saveWork = nil
+        savePendingSince = nil
         for s in spaces {
             func st(_ t: Tab) -> SavedState.SavedTab {
                 // The folder path is only for older builds reading the flat list.
@@ -948,7 +1019,60 @@ final class BrowserController: NSObject, NSWindowDelegate {
                                               pinnedTree: SavedState.savedTree(s.root, saveTab: st))
         }
         state.activeSpace = activeSpace.spec.name
-        state.save()
+        state.spaceOrder = spaces.map(\.spec.name)
+        state.windows = windows.map(savedWindow)
+        let ok = state.save()
+        if !ok && !state.saveBlocked && !saveFailed { showNotice("Could not save the session; recent tab changes may be lost (see log)") }
+        saveFailed = !ok && !state.saveBlocked
+        return ok || state.saveBlocked
+    }
+
+    private func savedWindow(_ w: BrowserWindow) -> SavedState.SavedWindow {
+        let s = w.activeSpace
+        return .init(frame: NSStringFromRect(w.window.frame), space: s.spec.name,
+                     selected: w.selectedID(in: s).flatMap { id in s.allTabs.firstIndex { $0.id == id } })
+    }
+
+    /// Puts a window back as saved: frame (if it is still on a screen), Space and selected tab.
+    private func apply(_ saved: SavedState.SavedWindow, to w: BrowserWindow) {
+        let f = NSRectFromString(saved.frame)
+        if f.width >= 300, f.height >= 200, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(f) }) {
+            w.window.setFrame(f, display: false)
+        }
+        if let i = spaces.firstIndex(where: { $0.spec.name == saved.space }) {
+            w.spaceIndex = i
+            if let n = saved.selected, spaces[i].allTabs.indices.contains(n) { w.setSelected(spaces[i].allTabs[n].id, in: spaces[i]) }
+        }
+    }
+
+    /// The main window gets its saved frame; the other saved windows open again.
+    private func restoreWindows() {
+        guard let main = state.windows.first else { return }
+        apply(main, to: current)
+        for saved in state.windows.dropFirst() { _ = addWindow(saved) }
+        if let first = windows.first { current = first }
+    }
+
+    @discardableResult
+    private func addWindow(_ saved: SavedState.SavedWindow) -> BrowserWindow {
+        let w = BrowserWindow(browser: self, autosave: false)
+        w.window.delegate = self
+        w.window.center()
+        windows.append(w)
+        apply(saved, to: w)
+        w.applyTheme(theme)
+        Glass.setWindowBlur(w.window, radius: config.int("window-glass-blur"))
+        w.showActiveTab()
+        w.window.orderFront(nil)
+        return w
+    }
+
+    func reopenClosedWindow() {
+        guard let saved = closedWindows.popLast() else { showNotice("No closed windows to reopen"); return }
+        let w = addWindow(saved)
+        current = w
+        w.window.makeKeyAndOrderFront(nil)
+        scheduleSave()
     }
 
     // MARK: Arc import
@@ -971,8 +1095,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 added += ArcImport.merge(sp.pinned, into: target.root, pinnedURLs: &have)
             }
             applyTheme()
-            saveNow()
-            showNotice("Imported \(added) pinned tab(s) in \(imported.count) Space(s) from Arc")
+            if saveNow() {
+                showNotice("Imported \(added) pinned tab(s) in \(imported.count) Space(s) from Arc")
+            } else {
+                showNotice("Imported \(added) pinned tab(s) from Arc, but could not save them: they will be lost at quit (see log)")
+            }
         } catch {
             showNotice("Arc import failed: \(error.localizedDescription)")
             Log.write("arc import: \(error)")
@@ -982,6 +1109,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     // MARK: NSWindowDelegate
 
     func windowDidChangeScreen(_ notification: Notification) { wallpaper.check() }
+    func windowDidMove(_ notification: Notification) { scheduleSave() }
+    func windowDidEndLiveResize(_ notification: Notification) { scheduleSave() }
     func windowDidEnterFullScreen(_ notification: Notification) { browserWindow(for: notification.object as? NSWindow)?.root.needsLayout = true }
     func windowDidExitFullScreen(_ notification: Notification) { browserWindow(for: notification.object as? NSWindow)?.root.needsLayout = true }
 
@@ -997,9 +1126,12 @@ final class BrowserController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard windows.count > 1, let w = browserWindow(for: notification.object as? NSWindow) else { return }
         closePeek(in: w)
+        closedWindows.append(savedWindow(w))
+        if closedWindows.count > 10 { closedWindows.removeFirst() }
         w.content.subviews.forEach { $0.removeFromSuperview() }
         w.window.delegate = nil
         windows.removeAll { $0 === w }
+        scheduleSave()
         if current === w { current = windows.last }
         wallpaper.window = current.window
         // A page that was only on screen in the closed window goes to another window showing it.
@@ -1012,9 +1144,12 @@ final class BrowserController: NSObject, NSWindowDelegate {
 extension BrowserController: WKScriptMessageHandler {
     /// Media playing reports from MediaTracker's user script.
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-        guard m.name == MediaTracker.handlerName, let w = m.webView, let (frame, playing) = MediaTracker.parse(m.body),
-              let (t, _) = tab(for: w) else { return }
-        if playing { t.playingFrames.insert(frame) } else { t.playingFrames.remove(frame) }
+        guard m.name == MediaTracker.handlerName, let w = m.webView, let (t, _) = tab(for: w) else { return }
+        if let (frame, playing) = MediaTracker.parse(m.body) {
+            if playing { t.playingFrames.insert(frame) } else { t.playingFrames.remove(frame) }
+        } else if let (frame, dirty) = MediaTracker.parseDirty(m.body) {
+            if dirty { t.dirtyFrames.insert(frame) } else { t.dirtyFrames.remove(frame) }
+        }
     }
 }
 
