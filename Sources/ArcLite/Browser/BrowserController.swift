@@ -255,7 +255,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             // Toggling is a session override of sidebar-auto-hide; the config value wins again on reload.
             ConfigManager.shared.overrideForSession("sidebar-auto-hide", cfgAuto ? "true" : "false")
         case "next-tab", "previous-tab":
-            let tabs = activeSpace.pinned + activeSpace.today.reversed()
+            let tabs = sidebarOrder(activeSpace)
             guard !tabs.isEmpty else { return }
             let i = tabs.firstIndex { $0.id == current.selectedID(in: activeSpace) } ?? 0
             select(tabs[(i + (action == "next-tab" ? 1 : -1) + tabs.count) % tabs.count])
@@ -275,12 +275,20 @@ final class BrowserController: NSObject, NSWindowDelegate {
             }
         case "import-arc": importArc()
         case "find": commandBar.show(newTab: false, find: true)
+        case "last-tab": if let t = sidebarOrder(activeSpace).last { select(t) }
         default:
+            if action.hasPrefix("goto-tab:"), let n = Int(action.dropFirst("goto-tab:".count)), n >= 1 {
+                let tabs = sidebarOrder(activeSpace)
+                if n <= tabs.count { select(tabs[n - 1]) }
+            }
             if action.hasPrefix("goto-space:"), let n = Int(action.dropFirst("goto-space:".count)), n >= 1, n <= spaces.count {
                 switchSpace(to: n - 1)
             }
         }
     }
+
+    /// Tabs top to bottom as the sidebar lists them: pinned, then Today newest first.
+    private func sidebarOrder(_ s: Space) -> [Tab] { s.pinned + s.today.reversed() }
 
     private var settingsWindow: SettingsWindow?
 
