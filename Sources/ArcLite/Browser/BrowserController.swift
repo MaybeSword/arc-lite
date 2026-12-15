@@ -336,31 +336,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     /// Turns typed text into a URL, or a search URL. Returns (url, isSearch).
     func resolveInput(_ text: String) -> (URL?, Bool) {
-        let t = text.trimmingCharacters(in: .whitespaces)
-        if let u = URL(string: t), let s = u.scheme?.lowercased(), ["http", "https", "file", "about", "data"].contains(s) { return (u, false) }
-        if !t.contains(" ") {
-            if t.lowercased().hasPrefix("localhost") || t.hasPrefix("[") || t.range(of: #"^\d{1,3}(\.\d{1,3}){3}(:\d+)?(/.*)?$"#, options: .regularExpression) != nil {
-                return (URL(string: "http://" + t), false)
-            }
-            if t.range(of: #"^[^\s/]+\.[a-z]{2,}(:\d+)?(/.*)?$"#, options: [.regularExpression, .caseInsensitive]) != nil {
-                return (URL(string: "https://" + t), false)
-            }
-        }
-        // Keyword engines: "gh swift".
-        var engines: [String: String] = [:]
-        var defaultEngine = "https://www.google.com/search?q={query}"
-        var foundDefault = false
-        for e in config.all("search-engine") {
-            let p = e.split(separator: ",", maxSplits: 1).map(String.init)
-            if p.count == 2 && !e.hasPrefix("http") { engines[p[0].lowercased()] = p[1] }
-            else if !foundDefault { defaultEngine = e; foundDefault = true }
-        }
-        var tmpl = defaultEngine, q = t
-        if let sp = t.firstIndex(of: " "), let e = engines[t[..<sp].lowercased()] {
-            tmpl = e; q = String(t[t.index(after: sp)...])
-        }
-        let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#")))
-        return (URL(string: tmpl.replacingOccurrences(of: "{query}", with: enc ?? q)), true)
+        let r = InputResolver.resolve(text, engines: config.all("search-engine"))
+        return (r.url, r.isSearch)
     }
 
     func navigate(_ text: String, newTab: Bool) {
