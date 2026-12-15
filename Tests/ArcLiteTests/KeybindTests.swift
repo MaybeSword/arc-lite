@@ -124,6 +124,18 @@ final class KeybindTests: XCTestCase {
         XCTAssertEqual(try ev("\u{F703}", [.command, .option, .function, .numericPad], 124), KeyCombo.parse("cmd+alt+right").combo)
     }
 
+    func testMenuEquivalents() throws {
+        let t = try XCTUnwrap(KeyCombo.parse("cmd+shift+t").combo?.menuEquivalent)
+        XCTAssertEqual(t.key, "t"); XCTAssertEqual(t.modifiers, [.command, .shift])
+        let right = try XCTUnwrap(KeyCombo.parse("cmd+alt+right").combo?.menuEquivalent)
+        XCTAssertEqual(right.key.unicodeScalars.first.map { Int($0.value) }, NSRightArrowFunctionKey)
+        XCTAssertEqual(KeyCombo.parse("ctrl+tab").combo?.menuEquivalent?.key, "\t")
+        XCTAssertEqual(KeyCombo.parse("f5").combo?.menuEquivalent?.key.unicodeScalars.first.map { Int($0.value) }, NSF5FunctionKey)
+        XCTAssertEqual(KeyCombo.parse("cmd+comma").combo?.menuEquivalent?.key, ",")
+        // Every default has one, so every menu item for a default action shows its shortcut.
+        for combo in Keybinds.table(from: .defaults).keys { XCTAssertNotNil(combo.menuEquivalent, combo.key) }
+    }
+
     static let fKeyCodes: [UInt16?] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
 }
 

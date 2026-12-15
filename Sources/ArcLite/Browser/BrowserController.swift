@@ -119,6 +119,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     }
 
     private func browserWindow(for nsWindow: NSWindow?) -> BrowserWindow? { windows.first { $0.window === nsWindow } }
+    func owns(_ nsWindow: NSWindow?) -> Bool { browserWindow(for: nsWindow) != nil }
 
     func showWindow() {
         window.makeKeyAndOrderFront(nil)
@@ -231,7 +232,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         case "new-tab":
             let u = config.string("new-tab-url")
             if u.isEmpty { commandBar.show(newTab: true) } else { navigate(u, newTab: true) }
-        case "close-tab": if let t = activeTab { close(t) }
+        // With no tab left, Cmd-W closes the window (Arc, Safari).
+        case "close-tab": if let t = activeTab { close(t) } else { window.performClose(nil) }
         case "reopen-closed-tab":
             if let (url, name) = closedTabs.popLast() {
                 guard let si = spaces.firstIndex(where: { $0.spec.name == name }) else {
