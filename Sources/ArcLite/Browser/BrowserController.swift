@@ -779,11 +779,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         return Self.site(u.host) != Self.site((tab.pinnedURL ?? tab.url)?.host)
     }
 
-    /// The last two labels of a host ("mail.google.com" -> "google.com"), close enough to tell sites apart.
-    static func site(_ host: String?) -> String {
-        let parts = (host ?? "").lowercased().split(separator: ".")
-        return parts.suffix(2).joined(separator: ".")
-    }
+    /// The registrable part of a host ("mail.google.com" -> "google.com"); see NavigationPolicy.site.
+    static func site(_ host: String?) -> String { NavigationPolicy.site(host) }
 
     /// Shows a Peek card in the current window, with a web view WebKit made (a popup) or a new one for `url`.
     private func showPeek(_ given: WKWebView?, in space: Space, url: URL?) {
@@ -1073,13 +1070,13 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             return
         }
         // Cmd-click or middle-click opens a background tab.
-        if navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2,
-           navigationAction.navigationType == .linkActivated,
+        if NavigationPolicy.opensInBackground(modifiers: navigationAction.modifierFlags, buttonNumber: navigationAction.buttonNumber,
+                                              type: navigationAction.navigationType, url: navigationAction.request.url),
            let u = navigationAction.request.url {
-            openTab(url: u, in: tab(for: webView)?.1, select: false)
+            openTab(url: u, in: tab(for: webView)?.1 ?? peekSpaces[ObjectIdentifier(webView)], select: false)
             decisionHandler(.cancel); return
         }
-        if let u = navigationAction.request.url, let s = u.scheme?.lowercased(), !["http", "https", "file", "about", "data", "blob"].contains(s) {
+        if let u = navigationAction.request.url, NavigationPolicy.isExternal(u) {
             decisionHandler(.cancel)
             // A clicked link opens its app directly; anything else (redirects, scripts, iframes) asks first,
             // so a page cannot launch apps on its own.
