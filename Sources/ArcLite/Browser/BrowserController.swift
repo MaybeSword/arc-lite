@@ -1046,6 +1046,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     private func loadFailed(_ webView: WKWebView, _ error: Error) {
         let e = error as NSError
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
+        Log.write("load failed: \(e.domain) \(e.code) \(e.localizedDescription)")
         if let t = tab(for: webView)?.0, windows.contains(where: { $0.activeTab === t }) { showNotice(e.localizedDescription) }
     }
 
