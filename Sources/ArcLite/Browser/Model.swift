@@ -32,7 +32,8 @@ struct SpaceSpec: Codable, Equatable {
         return SpaceSpec(name: p[0], colorHex: c, icon: p.count > 2 ? p[2] : "")
     }
 
-    /// A stable UUID per Space name: the identity of its separate website data store.
+    /// The store id a Space named this gets the first time it is seen (and the id every Space had
+    /// before ids were kept in state.json, so existing Spaces keep their cookies).
     var dataStoreID: UUID { Self.storeID("arclite.space.\(name)") }
 
     /// With space-separate-cookies off, every Space uses the default store, except in a --config run,
@@ -63,6 +64,8 @@ final class Tab {
     var loadedAt: Date?
     /// Frame ids currently playing audible media (see MediaTracker).
     var playingFrames: Set<String> = []
+    /// Frame ids reporting typed input not yet sent (see MediaTracker).
+    var dirtyFrames: Set<String> = []
     /// WKWebView.interactionState saved at discard (back/forward list, scroll position) and the URL it
     /// belongs to. Used only if the tab still points at that URL when it reloads.
     var savedInteraction: (state: Any, url: URL?)?
@@ -92,8 +95,11 @@ final class Space {
     let root = Folder(name: "")
     var today: [Tab] = []
     var activeTabID: UUID?
+    /// Identity of this Space's website data store. Kept in state.json, so renaming the Space keeps
+    /// its logins and cookies.
+    var storeID: UUID
 
-    init(spec: SpaceSpec) { self.spec = spec }
+    init(spec: SpaceSpec, storeID: UUID? = nil) { self.spec = spec; self.storeID = storeID ?? spec.dataStoreID }
 
     /// Pinned tabs in sidebar order, folders flattened.
     var pinned: [Tab] { root.tabs }
@@ -123,16 +129,51 @@ struct SavedState: Codable {
             activeIndex = try c.decodeIfPresent(Int.self, forKey: .activeIndex)
             pinnedTree = try c.decodeIfPresent([SavedNode].self, forKey: .pinnedTree)
         }
+
+        /// The tree, if it is whole: every node is a tab or a folder, and it holds as many tabs as
+        /// the flat list written beside it. Otherwise nil, and the flat list is used instead.
+        var usableTree: [SavedNode]? {
+            guard let tree = pinnedTree else { return nil }
+            func count(_ ns: [SavedNode]) -> Int? {
+                var n = 0
+                for x in ns {
+                    if x.tab != nil, x.folder == nil { n += 1 }
+                    else if x.tab == nil, x.folder != nil { guard let c = count(x.children ?? []) else { return nil }; n += c }
+                    else { return nil }
+                }
+                return n
+            }
+            return count(tree) == pinned.count ? tree : nil
+        }
     }
+    /// A window: its frame (NSStringFromRect), the Space it shows and its selected tab there.
+    struct SavedWindow: Codable, Equatable {
+        var frame: String
+        var space: String?
+        var selected: Int?
+    }
+
+    /// Bumped when the format changes in a way older builds would lose data from.
+    static let formatVersion = 2
+
+    var version = SavedState.formatVersion
     var spaces: [String: SavedSpace] = [:]
     var activeSpace: String?
     /// Spaces created by Arc import (config spaces always come first).
     var extraSpaces: [SpaceSpec] = []
+    /// Website data store id per Space name (see Space.storeID).
+    var storeIDs: [String: UUID] = [:]
+    /// Space names in sidebar order at the last save, to recognize a Space renamed in the config.
+    var spaceOrder: [String]?
+    /// Open windows, the main one first.
+    var windows: [SavedWindow] = []
     /// Set when state.json exists but could neither be read nor copied aside: saving would replace
     /// the user's only copy with an empty session, so this run never writes it. Not saved.
     var saveBlocked = false
+    /// state.json could not be read and this session came from state.json.bak. Not saved.
+    var restoredFromBackup = false
 
-    private enum CodingKeys: String, CodingKey { case spaces, activeSpace, extraSpaces }
+    private enum CodingKeys: String, CodingKey { case version, spaces, activeSpace, extraSpaces, storeIDs, spaceOrder, windows }
 
     init() {}
 
@@ -140,9 +181,40 @@ struct SavedState: Codable {
     /// set aside as unreadable.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         spaces = try c.decodeIfPresent([String: SavedSpace].self, forKey: .spaces) ?? [:]
         activeSpace = try c.decodeIfPresent(String.self, forKey: .activeSpace)
         extraSpaces = try c.decodeIfPresent([SpaceSpec].self, forKey: .extraSpaces) ?? []
+        storeIDs = try c.decodeIfPresent([String: UUID].self, forKey: .storeIDs) ?? [:]
+        spaceOrder = try c.decodeIfPresent([String].self, forKey: .spaceOrder)
+        windows = try c.decodeIfPresent([SavedWindow].self, forKey: .windows) ?? []
+    }
+
+    /// The data store id of the Space called `name`, made (from the name, as before ids were saved)
+    /// and remembered the first time.
+    mutating func storeID(for name: String) -> UUID {
+        if let id = storeIDs[name] { return id }
+        let id = SpaceSpec(name: name, colorHex: nil, icon: "").dataStoreID
+        storeIDs[name] = id
+        return id
+    }
+
+    /// A Space renamed in the config: its tabs, store id and window references move to the new name.
+    mutating func renameSpace(from old: String, to new: String) {
+        if let s = spaces.removeValue(forKey: old) { spaces[new] = s }
+        storeIDs[new] = storeID(for: old)
+        storeIDs[old] = nil
+        if activeSpace == old { activeSpace = new }
+        spaceOrder = spaceOrder?.map { $0 == old ? new : $0 }
+        for i in windows.indices where windows[i].space == old { windows[i].space = new }
+    }
+
+    /// One name gone and one new name: the Space was renamed (typing in the config, or an edit
+    /// made while ArcLite was closed). Anything else is not a rename.
+    static func detectRename(old: [String], new: [String]) -> (from: String, to: String)? {
+        let gone = old.filter { !new.contains($0) }, added = new.filter { !old.contains($0) }
+        guard gone.count == 1, added.count == 1, old.count == new.count else { return nil }
+        return (gone[0], added[0])
     }
 
     /// Where the session, history and archive live. With --config, beside that config, so test runs
@@ -158,37 +230,122 @@ struct SavedState: Codable {
 
     static func load() -> SavedState { load(from: url).state }
 
-    /// Reads a saved session. A file that exists but cannot be decoded is copied to
-    /// `state.json.unreadable-<date>` first (returned as `backup`), so the next save, which starts
-    /// from an empty session, never destroys the only copy of the user's tabs.
-    static func load(from file: URL, now: Date = Date()) -> (state: SavedState, backup: URL?) {
-        guard FileManager.default.fileExists(atPath: file.path) else { return (SavedState(), nil) }
+    private static func decode(_ file: URL) throws -> SavedState {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        do {
-            let d = try Data(contentsOf: file)
-            return (try dec.decode(SavedState.self, from: d), nil)
-        } catch {
-            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd-HHmmss"
-            var backup = file.appendingPathExtension("unreadable-\(f.string(from: now))")
-            var n = 2
-            while FileManager.default.fileExists(atPath: backup.path) {
-                backup = file.appendingPathExtension("unreadable-\(f.string(from: now))-\(n)"); n += 1
+        return try dec.decode(SavedState.self, from: Data(contentsOf: file))
+    }
+
+    /// Reads a saved session. A file that exists but cannot be decoded is copied to
+    /// `state.json.unreadable-<date>` first (returned as `backup`), and the session then comes from
+    /// `state.json.bak` if that one reads. The next save never destroys the only copy of the user's tabs.
+    static func load(from file: URL, now: Date = Date()) -> (state: SavedState, backup: URL?) {
+        let bak = SafeFile.backupURL(file)
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            // Gone (deleted by hand, or a crash between steps): the backup is better than nothing.
+            if FileManager.default.fileExists(atPath: bak.path), var s = try? decode(bak) {
+                Log.write("state: \(file.path) is missing; restored the session from \(bak.lastPathComponent)")
+                s.restoredFromBackup = true
+                return (s, nil)
             }
-            do { try FileManager.default.copyItem(at: file, to: backup) } catch {
+            return (SavedState(), nil)
+        }
+        do {
+            let s = try decode(file)
+            if s.version > formatVersion {
+                // Written by a newer build: fields this build doesn't know would be lost on save.
+                SafeFile.copyAside(file, suffix: "v\(s.version)", now: now, onlyIfMissing: true)
+                Log.write("state: \(file.path) is format \(s.version) (this build writes \(formatVersion)); kept a copy")
+            }
+            return (s, nil)
+        } catch {
+            guard let backup = SafeFile.copyAside(file, suffix: "unreadable", now: now) else {
                 Log.write("state: cannot read \(file.path) and cannot back it up: \(error); this session will not save over it")
                 var s = SavedState(); s.saveBlocked = true
                 return (s, nil)
             }
             Log.write("state: cannot read \(file.path) (\(error)); saved a copy at \(backup.path)")
+            if FileManager.default.fileExists(atPath: bak.path), var s = try? decode(bak) {
+                Log.write("state: restored the session from \(bak.lastPathComponent)")
+                s.restoredFromBackup = true
+                return (s, backup)
+            }
             return (SavedState(), backup)
         }
     }
 
-    func save() { save(to: Self.url) }
+    @discardableResult
+    func save() -> Bool { save(to: Self.url) }
 
-    func save(to file: URL) {
-        guard !saveBlocked else { return }
+    /// Writes atomically (temp file + rename). Before replacing a readable state.json, it is copied
+    /// to state.json.bak at most every `backupEvery` seconds. Returns false if nothing was written.
+    @discardableResult
+    func save(to file: URL, now: Date = Date(), backupEvery: TimeInterval = 600) -> Bool {
+        guard !saveBlocked else { return false }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = .prettyPrinted
-        do { try enc.encode(self).write(to: file, options: .atomic) } catch { Log.write("state: cannot save \(file.path): \(error)") }
+        do {
+            var out = self
+            out.version = Self.formatVersion
+            let data = try enc.encode(out)
+            SafeFile.rotateBackup(file, now: now, every: backupEvery) { (try? Self.decode($0)) != nil }
+            try data.write(to: file, options: .atomic)
+            return true
+        } catch {
+            Log.write("state: cannot save \(file.path): \(error)")
+            return false
+        }
+    }
+}
+
+/// Backup helpers shared by state.json, history.json and archive.json.
+enum SafeFile {
+    static func backupURL(_ file: URL) -> URL { file.appendingPathExtension("bak") }
+
+    /// Copies `file` to `<file>.<suffix>-<date>` (or `<file>.<suffix>` with `onlyIfMissing`).
+    /// Returns the copy, or nil if it could not be made.
+    @discardableResult
+    static func copyAside(_ file: URL, suffix: String, now: Date = Date(), onlyIfMissing: Bool = false) -> URL? {
+        let fm = FileManager.default
+        if onlyIfMissing {
+            let dest = file.appendingPathExtension(suffix)
+            if fm.fileExists(atPath: dest.path) { return dest }
+            return (try? fm.copyItem(at: file, to: dest)) == nil ? nil : dest
+        }
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd-HHmmss"
+        var dest = file.appendingPathExtension("\(suffix)-\(f.string(from: now))")
+        var n = 2
+        while fm.fileExists(atPath: dest.path) {
+            dest = file.appendingPathExtension("\(suffix)-\(f.string(from: now))-\(n)"); n += 1
+        }
+        do { try fm.copyItem(at: file, to: dest); return dest } catch { return nil }
+    }
+
+    /// Replaces `<file>.bak` with `file` if the backup is missing or older than `every` seconds and
+    /// `file` still reads (`readable`), so a damaged file never replaces a good backup.
+    static func rotateBackup(_ file: URL, now: Date, every: TimeInterval, readable: (URL) -> Bool) {
+        let fm = FileManager.default, bak = backupURL(file)
+        guard fm.fileExists(atPath: file.path) else { return }
+        if let d = (try? fm.attributesOfItem(atPath: bak.path))?[.modificationDate] as? Date, now.timeIntervalSince(d) < every { return }
+        guard readable(file) else { return }
+        let tmp = bak.appendingPathExtension("tmp")
+        try? fm.removeItem(at: tmp)
+        guard (try? fm.copyItem(at: file, to: tmp)) != nil else { return }
+        _ = try? fm.replaceItemAt(bak, withItemAt: tmp)
+        if !fm.fileExists(atPath: bak.path) { try? fm.moveItem(at: tmp, to: bak) }
+        try? fm.setAttributes([.modificationDate: now], ofItemAtPath: bak.path)
+    }
+
+    /// Reads a JSON file of `T`. A file that exists but does not decode is copied aside and the
+    /// backup is tried; `blocked` is true when neither works and the copy failed (do not save over it).
+    static func loadJSON<T: Decodable>(_ type: T.Type, from file: URL, what: String) -> (value: T?, blocked: Bool) {
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        func read(_ u: URL) throws -> T { try dec.decode(T.self, from: Data(contentsOf: u)) }
+        let bak = backupURL(file)
+        guard FileManager.default.fileExists(atPath: file.path) else { return ((try? read(bak)), false) }
+        do { return (try read(file), false) } catch {
+            let copy = copyAside(file, suffix: "unreadable")
+            Log.write("\(what): cannot read \(file.path) (\(error)); copy: \(copy?.path ?? "none")")
+            if let v = try? read(bak) { Log.write("\(what): restored from \(bak.lastPathComponent)"); return (v, false) }
+            return (nil, copy == nil)
+        }
     }
 }
