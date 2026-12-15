@@ -27,6 +27,9 @@ final class ConfigManager {
 
     private var stream: FSEventStreamRef?
     private var debounce: DispatchWorkItem?
+    /// Set while the root file can't be read: one retry is scheduled (editors that delete then write).
+    private var rootRetry: DispatchWorkItem?
+    private var rootFailureNotified = false
 
     func observe(_ f: @escaping (Config, Set<String>) -> Void) { observers.append(f) }
 
@@ -44,6 +47,23 @@ final class ConfigManager {
     @discardableResult
     func reload(manual: Bool = false) -> [Diagnostic] {
         let parsed = ConfigParser.parse(file: Self.configFile)
+        // After a good load, a config that is missing or unreadable for a moment (a save in progress,
+        // a permissions hiccup) must not reset the running browser to defaults: keep what we have.
+        if parsed.root != .ok, launchConfig != nil {
+            let what = parsed.root == .missing ? "is missing" : "could not be read"
+            Log.write("config: \(Self.configFile.path) \(what); keeping the current settings")
+            if rootRetry == nil {
+                let work = DispatchWorkItem { [weak self] in self?.reload() }
+                rootRetry = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+            } else if !rootFailureNotified {
+                rootFailureNotified = true
+                notify?("The config file \(what); keeping the current settings")
+            }
+            return ConfigParser.report(parsed.diagnostics, files: parsed.files)
+        }
+        rootRetry = nil
+        rootFailureNotified = false
         let (newConfig, buildDiags) = Config.build(entries: parsed.entries, previous: config)
         let diags = ConfigParser.report(parsed.diagnostics + buildDiags, files: parsed.files)
         let old = config
@@ -86,15 +106,34 @@ final class ConfigManager {
     /// Writes one setting to the config file and reloads. Used by the Settings window.
     func set(_ key: String, _ value: String) {
         ensureDefaultFile()
-        let file = Self.configFile
-        let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
         do {
-            try ConfigEditor.set(key, to: value, in: text).write(to: file, atomically: true, encoding: .utf8)
+            try Self.write(key, value, to: Self.configFile)
         } catch {
+            Log.write("config: could not save \(key): \(error.localizedDescription)")
             notify?("Could not save \(key): \(error.localizedDescription)")
             return
         }
         reload()
+    }
+
+    struct EditError: LocalizedError {
+        let errorDescription: String?
+    }
+
+    /// Rewrites one setting in `file`. A missing file starts empty; a file that exists but can't be read
+    /// or isn't all valid UTF-8 is left exactly as it is (rewriting it from "" would erase everything else).
+    static func write(_ key: String, _ value: String, to file: URL) throws {
+        var text = ""
+        if FileManager.default.fileExists(atPath: file.path) {
+            guard let data = try? Data(contentsOf: file) else {
+                throw EditError(errorDescription: "the config file could not be read, so it was left unchanged")
+            }
+            guard let decoded = String(data: data, encoding: .utf8) else {
+                throw EditError(errorDescription: "the config file has text that isn't valid UTF-8 (see the log for the line); fix it in an editor first")
+            }
+            text = decoded
+        }
+        try ConfigEditor.set(key, to: value, in: text).write(to: file, atomically: true, encoding: .utf8)
     }
 
     func openInEditor() {
@@ -131,7 +170,11 @@ final class ConfigManager {
         guard let s = FSEventStreamCreate(nil, cb, &ctx, dirs as CFArray,
                                           FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.1, flags) else { return }
         FSEventStreamSetDispatchQueue(s, .main)
-        FSEventStreamStart(s)
+        guard FSEventStreamStart(s) else {
+            Log.write("config: could not watch \(dirs.joined(separator: ", ")); use Reload Config after editing")
+            FSEventStreamInvalidate(s); FSEventStreamRelease(s)
+            return
+        }
         stream = s
     }
 
