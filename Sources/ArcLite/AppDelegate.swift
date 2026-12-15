@@ -1,6 +1,6 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var browser: BrowserController?
     private var welcome: WelcomeWindow?
     /// URLs and files AppKit hands over before applicationDidFinishLaunching (launch by clicking a link).
@@ -54,8 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let browser else { pendingURLs += urls; return }
         for u in urls { browser.openTab(url: u) }
-        // A link clicked in another app after the window was closed must not open into a hidden window.
-        if !browser.isWindowVisible { browser.showWindow() }
+        // A link clicked in another app after the window was closed must not open into a hidden window,
+        // and the window that got the tab comes to the front (the tab opens in the last-used window).
+        if !browser.isWindowVisible { browser.showWindow() } else { browser.window.makeKeyAndOrderFront(nil) }
     }
 
     private func buildMenu() {
@@ -78,9 +79,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openConfig.target = self
         let reloadConfig = item("Reload Config", #selector(reloadConfig))
         reloadConfig.target = self
+        let makeDefault = item("Make ArcLite the Default Browser…", #selector(makeDefaultBrowser))
+        makeDefault.target = self
         sub("ArcLite", [
             { let i = item("About ArcLite", #selector(showAbout)); i.target = self; return i }(),
-            .separator(), settings, openConfig, reloadConfig, .separator(),
+            .separator(), settings, openConfig, reloadConfig, makeDefault, .separator(),
             item("Hide ArcLite", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             item("Show All", #selector(NSApplication.unhideAllApplications(_:))),
@@ -116,4 +119,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings() { browser?.showSettings() }
     @objc private func newWindow() { browser?.newWindow() }
     @objc private func reloadConfig() { ConfigManager.shared.reload(manual: true) }
+    @objc private func makeDefaultBrowser() { DefaultBrowser.userRequestedMakeDefault() }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(makeDefaultBrowser) { return DefaultBrowser.canSet && !DefaultBrowser.isDefault }
+        return true
+    }
 }
