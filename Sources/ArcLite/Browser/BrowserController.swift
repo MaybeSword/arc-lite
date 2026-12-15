@@ -49,6 +49,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     let history = HistoryStore(file: SavedState.directory.appendingPathComponent("history.json"))
     let archive = ArchiveStore(file: SavedState.directory.appendingPathComponent("archive.json"))
     private let contentBlocker = ContentBlocker(directory: SavedState.directory)
+    /// Site permissions, per-host zoom, find and web notifications (PageTools.swift).
+    let pageTools = PageToolsState(directory: SavedState.directory)
 
     /// Peek web views and the Space whose cookies they use.
     private var peekSpaces: [ObjectIdentifier: Space] = [:]
@@ -71,6 +73,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         wallpaper.window = window
         contentBlocker.notify = { [weak self] msg in self?.showNotice(msg) }
         contentBlocker.onChange = { [weak self] in self?.applyContentRules() }
+        wirePageTools()
         wallpaper.onPalette = { [weak self] _ in self?.applyTheme() }
 
         ConfigManager.shared.notify = { [weak self] msg in self?.showNotice(msg) }
@@ -264,6 +267,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     }
 
     func perform(_ action: String) {
+        if performPageTool(action) { return }
         let wv = activeTab?.webView
         switch action {
         case "new-window": newWindow()
@@ -312,9 +316,6 @@ final class BrowserController: NSObject, NSWindowDelegate {
         case "reload-config": ConfigManager.shared.reload(manual: true)
         case "open-config": ConfigManager.shared.openInEditor()
         case "open-settings": showSettings()
-        case "zoom-in": wv?.pageZoom = min((wv?.pageZoom ?? 1) + config.cgFloat("zoom-step"), config.cgFloat("zoom-max"))
-        case "zoom-out": wv?.pageZoom = max((wv?.pageZoom ?? 1) - config.cgFloat("zoom-step"), config.cgFloat("zoom-min"))
-        case "zoom-reset": wv?.pageZoom = 1
         case "copy-url":
             if let u = activeTab?.url {
                 NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.absoluteString, forType: .string)
@@ -374,6 +375,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 ConfigManager.shared.overrideForSession("content-blocking", on ? "true" : "false")
                 self.showNotice(on ? "Content blocking on (reload pages to apply)" : "Content blocking off (reload pages to apply)")
             },
+            .init(title: "Reset Site Permissions", subtitle: "Camera, microphone, location and notifications", icon: "shield") { [weak self] in
+                self?.resetSitePermissions()
+            },
             .init(title: "New Folder", subtitle: "In the pinned section", icon: "folder-plus") { [weak self] in
                 guard let self else { return }
                 self.newFolder(in: self.activeSpace)
@@ -392,6 +396,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
         if let t = activeTab {
             out.append(.init(title: t.pinned ? "Unpin Tab" : "Pin Tab", subtitle: "", icon: "pin") { [weak self] in self?.togglePin(t) })
             out.append(.init(title: "Copy URL", subtitle: "", icon: "link") { [weak self] in self?.perform("copy-url") })
+            out.append(.init(title: "Print", subtitle: "", icon: "document") { [weak self] in self?.perform("print") })
+            out.append(.init(title: "View Source", subtitle: "", icon: "document") { [weak self] in self?.perform("view-source") })
+            out.append(.init(title: "Web Inspector", subtitle: "", icon: "settings") { [weak self] in self?.perform("web-inspector") })
             out.append(.init(title: "Close Tab", subtitle: "", icon: "close") { [weak self] in self?.close(t) })
         }
         for (i, s) in spaces.enumerated() where i != activeSpaceIndex {
@@ -417,14 +424,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
     }
 
-    func find(_ q: String) {
-        guard let wv = activeTab?.webView, !q.isEmpty else { return }
-        let cfg = WKFindConfiguration()
-        cfg.wraps = true
-        wv.find(q, configuration: cfg) { [weak self] r in
-            if !r.matchFound { self?.showNotice("No matches for “\(q)”") }
-        }
-    }
+    func find(_ q: String) { find(q, backwards: false) }
 
     @discardableResult
     func openTab(url: URL?, in space: Space? = nil, webView: WKWebView? = nil, select sel: Bool = true) -> Tab {
@@ -615,7 +615,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private func makeConfiguration(for space: Space) -> WKWebViewConfiguration {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = dataStore(for: space)
-        cfg.preferences.isElementFullscreenEnabled = true
+        configurePageTools(cfg)
         // Pages may open windows only in response to a click, like Safari's popup blocking.
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
         userCSS.install(into: cfg.userContentController)
@@ -627,7 +627,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private func load(_ tab: Tab, in space: Space) {
         let w = WKWebView(frame: current.content.bounds, configuration: makeConfiguration(for: space))
         attach(w, to: tab)
-        if !restoreInteraction(tab, into: w), let u = tab.url { w.open(u) }
+        // At launch, wait (briefly) for last launch's filter lists so restored pages load filtered.
+        contentBlocker.whenReady { [weak self, weak w, weak tab] in
+            guard let self, let w, let tab, tab.webView === w else { return }
+            if !self.restoreInteraction(tab, into: w), let u = tab.url { w.open(u) }
+        }
     }
 
     private func attach(_ w: WKWebView, to tab: Tab) {
@@ -854,7 +858,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     static func site(_ host: String?) -> String { NavigationPolicy.site(host) }
 
     /// Shows a Peek card in the current window, with a web view WebKit made (a popup) or a new one for `url`.
-    private func showPeek(_ given: WKWebView?, in space: Space, url: URL?) {
+    func showPeek(_ given: WKWebView?, in space: Space, url: URL?) {
         let w = given ?? WKWebView(frame: .zero, configuration: makeConfiguration(for: space))
         w.navigationDelegate = self
         w.uiDelegate = self

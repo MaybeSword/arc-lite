@@ -18,6 +18,14 @@ final class ContentBlocker {
     private var generation = 0
     private var refreshTimer: Timer?
     private var lastConfig: Config?
+    /// Identifiers of the lists in `lists`, saved so the next launch can install them before any page loads.
+    private var activeIDs: [String] = []
+    /// true once the saved lists from the last launch were looked up (or there were none).
+    private(set) var isReady = false
+    private var readyWaiters: [() -> Void] = []
+    /// A compile of this launch finished; the startup lists must not replace its result.
+    private var compiledThisLaunch = false
+    private var activeFile: URL { dir.appendingPathComponent("active.json") }
 
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -33,6 +41,48 @@ final class ContentBlocker {
         dir = directory.appendingPathComponent("filters")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         store = WKContentRuleListStore(url: dir.appendingPathComponent("compiled"))
+        loadSavedLists()
+    }
+
+    /// Runs `body` once the lists of the last launch are installed, so restored pages never load
+    /// unfiltered. Runs at once after startup. Gives up waiting after `timeout`.
+    func whenReady(timeout: TimeInterval = 2, _ body: @escaping () -> Void) {
+        if isReady { body(); return }
+        readyWaiters.append(body)
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in self?.becomeReady() }
+    }
+
+    private func becomeReady() {
+        guard !isReady else { return }
+        isReady = true
+        let w = readyWaiters
+        readyWaiters = []
+        w.forEach { $0() }
+    }
+
+    /// Looks up the compiled lists the last launch used (a lookup, not a compile: fast).
+    private func loadSavedLists() {
+        guard let store, let ids = (try? Data(contentsOf: activeFile)).flatMap({ try? JSONDecoder().decode([String].self, from: $0) }),
+              !ids.isEmpty else { isReady = true; return }
+        var found = [WKContentRuleList?](repeating: nil, count: ids.count)
+        let group = DispatchGroup()
+        for (i, id) in ids.enumerated() {
+            group.enter()
+            store.lookUpContentRuleList(forIdentifier: id) { list, _ in found[i] = list; group.leave() }
+        }
+        group.notify(queue: .main) { [weak self] in
+            guard let self else { return }
+            // Only a complete set (each list carries its own exceptions, but a missing one blocks less),
+            // and only if blocking is still on and no compile of this launch has finished yet.
+            let lists = found.compactMap { $0 }
+            if lists.count == ids.count, !self.compiledThisLaunch, self.configKey.isEmpty || self.configKey.hasPrefix("true|") {
+                self.lists = lists
+                self.activeIDs = ids
+                self.onChange?()
+                Log.write("content blocking: \(lists.count) saved list(s) installed at startup")
+            }
+            self.becomeReady()
+        }
     }
 
     /// Applies the config. Does nothing when the blocking keys did not change (unless `force`).
@@ -65,10 +115,18 @@ final class ContentBlocker {
             DispatchQueue.global(qos: .userInitiated).async {
                 let joined = texts.map(\.text).joined(separator: "\n")
                 let converted = FilterList.convert(joined)
-                let chunks = FilterList.chunks(converted, allow: allow)
+                let chunks: [[[String: Any]]]
+                do { chunks = try FilterList.chunks(converted, allow: allow) } catch {
+                    Log.write("content blocking: filter lists too large: \(error); keeping the current rules")
+                    DispatchQueue.main.async {
+                        guard let self, gen == self.generation else { return }
+                        self.notify?("Content blocking: the filter lists are too large (\(error)). Keeping the current rules.")
+                    }
+                    return
+                }
                 let hash = SHA256.hash(data: Data("\(FilterList.converterVersion)|\(allow)|\(joined)".utf8))
                     .prefix(8).map { String(format: "%02x", $0) }.joined()
-                Log.write("content blocking: \(texts.count) list(s), \(converted.rules.count) rule(s), \(converted.exceptions.count) exception(s), \(converted.skipped) skipped, \(chunks.count) compiled list(s)")
+                Log.write("content blocking: \(texts.count) list(s), \(converted.rules.count) rule(s), \(converted.exceptions.count) exception(s) (\(converted.widenedExceptions) widened, \(converted.skippedExceptions) left out), \(converted.skipped) skipped, \(chunks.count) compiled list(s)")
                 DispatchQueue.main.async {
                     guard let self, gen == self.generation else { return }
                     self.compile(chunks, hash: hash, gen: gen, sourceCount: texts.count, ruleCount: converted.rules.count)
@@ -142,17 +200,38 @@ final class ContentBlocker {
         }
         group.notify(queue: .main) { [weak self] in
             guard let self, gen == self.generation else { return }
-            self.lists = result.compactMap { $0 }
-            self.onChange?()
-            // Drop compiled lists from older list versions.
-            store.getAvailableContentRuleListIdentifiers { have in
-                for old in (have ?? []) where !ids.contains(old) { store.removeContentRuleList(forIdentifier: old) { _ in } }
-            }
+            let new = result.compactMap { $0 }
+            // A partial or empty result never replaces a working set: keep the last good generation
+            // (and its compiled files) until an update compiles completely.
+            let complete = Self.isComplete(failed: failed, sourceCount: sourceCount, compiled: new.count)
             if failed > 0 { self.notify?("Content blocking: \(failed) of \(chunks.count) rule list(s) failed to compile (see log)") }
             if sourceCount == 0 { self.notify?("Content blocking is on but no filter list could be read (see log)") }
+            if !Self.shouldReplace(complete: complete, haveActive: !self.lists.isEmpty) {
+                Log.write("content blocking: update incomplete; keeping the \(self.lists.count) list(s) already active")
+                self.compiledThisLaunch = true
+                return
+            }
+            self.compiledThisLaunch = true
+            self.lists = new
+            self.activeIDs = complete ? ids : ids.enumerated().filter { result[$0.offset] != nil }.map(\.element)
+            self.onChange?()
+            if let d = try? JSONEncoder().encode(self.activeIDs) { try? d.write(to: self.activeFile, options: .atomic) }
+            // Drop compiled lists from older list versions, keeping whatever is active now.
+            let keep = Set(self.activeIDs)
+            store.getAvailableContentRuleListIdentifiers { have in
+                for old in (have ?? []) where !keep.contains(old) { store.removeContentRuleList(forIdentifier: old) { _ in } }
+            }
             Log.write("content blocking: \(self.lists.count) compiled list(s) active, \(ruleCount) rule(s)")
         }
     }
+
+    /// A compile result is complete when every list compiled from at least one readable source.
+    static func isComplete(failed: Int, sourceCount: Int, compiled: Int) -> Bool {
+        failed == 0 && sourceCount > 0 && compiled > 0
+    }
+
+    /// An incomplete result replaces the active lists only when there are none (something beats nothing).
+    static func shouldReplace(complete: Bool, haveActive: Bool) -> Bool { complete || !haveActive }
 
     /// Compiles one list. If WebKit rejects it (a selector it can't parse), retries without the
     /// element hiding rules, so network blocking still works.

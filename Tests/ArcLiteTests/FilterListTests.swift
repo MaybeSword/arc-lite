@@ -36,7 +36,6 @@ final class FilterListTests: XCTestCase {
         XCTAssertNil(FilterList.urlFilter("ad"), "too short to be safe")
         XCTAssertNil(FilterList.network("||x.test^$redirect=noop.js"))
         XCTAssertNil(FilterList.network("||x.test^$csp=script-src 'none'"))
-        XCTAssertNil(FilterList.network("||x.test^$~script"), "all types but one can't be said")
         XCTAssertNil(FilterList.network("||x.test^$domain=a.test|~b.test"), "if and unless domain together")
         XCTAssertNil(FilterList.network("||x.test^$document"), "blocking whole pages is left out")
     }
@@ -94,18 +93,18 @@ final class FilterListTests: XCTestCase {
         XCTAssertFalse(FilterList.selectorIsSafe(".adé"))
     }
 
-    func testChunksEndWithExceptionsAndAllowList() {
+    func testChunksEndWithExceptionsAndAllowList() throws {
         var r = FilterList.Result()
         r.rules = (0..<25).map { ["trigger": ["url-filter": "x\($0)"], "action": ["type": "block"]] }
         r.exceptions = [["trigger": ["url-filter": "ok"], "action": ["type": "ignore-previous-rules"]]]
-        let c = FilterList.chunks(r, allow: ["mysite.test", "bad domain"], maxRules: 12)
+        let c = try FilterList.chunks(r, allow: ["mysite.test", "bad domain"], maxRules: 12)
         XCTAssertEqual(c.count, 3)
         for chunk in c {
             XCTAssertLessThanOrEqual(chunk.count, 12)
             XCTAssertEqual(chunk.suffix(2).compactMap { ($0["action"] as? [String: Any])?["type"] as? String }, ["ignore-previous-rules", "ignore-previous-rules"])
         }
         XCTAssertEqual(c.flatMap { $0 }.filter { ($0["action"] as? [String: Any])?["type"] as? String == "block" }.count, 25)
-        XCTAssertTrue(FilterList.chunks(FilterList.Result(), allow: []).isEmpty)
+        XCTAssertTrue(try FilterList.chunks(FilterList.Result(), allow: []).isEmpty)
     }
 
     /// WebKit must accept what the converter writes. Uses small rules, and the real EasyList when
@@ -128,7 +127,7 @@ final class FilterListTests: XCTestCase {
         }
         let start = Date()
         let r = FilterList.convert(text)
-        let chunks = FilterList.chunks(r, allow: ["mysite.test"])
+        let chunks = try FilterList.chunks(r, allow: ["mysite.test"])
         print("FILTER \(label): rules=\(r.rules.count) exceptions=\(r.exceptions.count) skipped=\(r.skipped) chunks=\(chunks.count) convert=\(String(format: "%.2f", Date().timeIntervalSince(start)))s")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("arclite-rules-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

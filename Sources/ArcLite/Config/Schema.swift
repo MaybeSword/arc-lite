@@ -74,6 +74,7 @@ enum Schema {
         "focus-address", "command-bar", "toggle-sidebar", "next-tab", "previous-tab",
         "next-space", "previous-space", "goto-space:N", "goto-tab:N", "last-tab", "pin-tab", "reload-config", "open-config", "open-settings",
         "zoom-in", "zoom-out", "zoom-reset", "copy-url", "import-arc", "find",
+        "find-next", "find-previous", "print", "web-inspector", "view-source",
         "new-window", "new-folder", "reopen-closed-window",
         "unbind",
     ]
@@ -309,6 +310,8 @@ enum Schema {
                       "cmd+d=pin-tab", "cmd+shift+comma=reload-config", "cmd+comma=open-settings",
                       "cmd+equal=zoom-in", "cmd+minus=zoom-out", "cmd+0=zoom-reset",
                       "cmd+shift+c=copy-url", "cmd+f=find", "cmd+n=new-window",
+                      "cmd+shift+equal=zoom-in", "cmd+g=find-next", "cmd+shift+g=find-previous", "cmd+p=print",
+                      "cmd+alt+i=web-inspector", "cmd+alt+u=view-source",
                   ],
                   description: "Shortcut. Adds to the defaults; \"cmd+t=unbind\" removes one, \"clear\" removes all. Actions: \(actions.joined(separator: ", ")).",
                   category: "Keybinds", repeatable: true, appendsToDefaults: true),
