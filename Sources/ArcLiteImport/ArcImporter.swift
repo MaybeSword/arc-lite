@@ -21,6 +21,9 @@ public enum ArcImporter {
     public static let knownFormatVersions: Set<Int> = [1]
     /// Folder nesting deeper than this is cut off (guards against hostile input).
     public static let maxNesting = 64
+    /// Most nodes one import visits. An item referenced from many parents is expanded each time, so a
+    /// small file could otherwise expand into millions of nodes.
+    public static let maxNodes = 200_000
 
     public static func read(contentsOf url: URL) throws -> ArcSidebar {
         let data: Data
@@ -48,6 +51,8 @@ public enum ArcImporter {
     private struct Parser {
         var warnings: [String] = []
         var items: [String: [String: Any]] = [:]
+        var visited = 0
+        var budgetWarned = false
 
         mutating func run(_ root: [String: Any]) throws -> ArcSidebar {
             let version = (root["version"] as? NSNumber)?.intValue
@@ -139,6 +144,11 @@ public enum ArcImporter {
         private mutating func node(_ id: String, path: inout Set<String>, depth: Int) -> [ArcNode]? {
             guard let item = items[id] else { warnings.append("item \(id) not found"); return nil }
             guard !path.contains(id) else { warnings.append("cycle at item \(id)"); return nil }
+            visited += 1
+            if visited > ArcImporter.maxNodes {
+                if !budgetWarned { budgetWarned = true; warnings.append("more than \(ArcImporter.maxNodes) items; the rest skipped") }
+                return nil
+            }
             let data = item["data"] as? [String: Any] ?? [:]
             let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
 
@@ -159,7 +169,9 @@ public enum ArcImporter {
                 let children = childNodes(item, path: &path, depth: depth + 1)
                 return [.folder(ArcFolder(title: title ?? "Folder", children: children))]
             }
-            if data["itemContainer"] != nil { return childNodes(item, path: &path, depth: depth) }
+            // Containers don't add a folder level, but they are still recursion: count them, or a chain of
+            // nested containers would get past the depth limit and exhaust the stack.
+            if data["itemContainer"] != nil { return childNodes(item, path: &path, depth: depth + 1) }
             warnings.append("item \(id) has an unknown kind (\(data.keys.sorted().joined(separator: ",")))")
             return nil
         }

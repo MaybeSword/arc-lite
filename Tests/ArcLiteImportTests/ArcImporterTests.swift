@@ -170,6 +170,39 @@ final class ArcImporterTests: XCTestCase {
         XCTAssertTrue(s.warnings.contains { $0.contains("nesting") })
     }
 
+    /// Containers used to recurse without counting depth, so a long chain of them overflowed the stack.
+    func testDeepContainerChainIsCapped() throws {
+        for mixed in [false, true] {
+            let n = 20_000
+            var items: [String] = []
+            for i in 0..<n {
+                let kids = i == n - 1 ? #"["t"]"# : "[\"c\(i + 1)\"]"
+                let kind = mixed && i % 2 == 1 ? #""list": {}"# : #""itemContainer": {}"#
+                items.append(#"{"id": "c\#(i)", "title": "F", "childrenIds": \#(kids), "data": {\#(kind)}}"#)
+            }
+            items.append(#"{"id": "t", "childrenIds": [], "data": {"tab": {"savedURL": "https://example.com/t"}}}"#)
+            let json = #"{"version": 1, "sidebar": {"containers": [{"spaces": [{"id": "s", "title": "S", "containerIDs": ["pinned", "c0"]}], "items": [\#(items.joined(separator: ","))]}]}}"#
+            let s = try parse(json)
+            XCTAssertEqual(s.pinnedTabCount, 0, "mixed=\(mixed)")
+            XCTAssertLessThanOrEqual(s.maxFolderDepth, ArcImporter.maxNesting)
+            XCTAssertTrue(s.warnings.contains { $0.contains("nesting") }, "mixed=\(mixed)")
+        }
+    }
+
+    /// Each level references the next one twice: 2^30 nodes without a budget.
+    func testSharedReferencesHitTheNodeBudget() throws {
+        var items = [#"{"id": "p", "childrenIds": ["f0"], "data": {"itemContainer": {}}}"#]
+        for i in 0..<30 {
+            items.append(#"{"id": "f\#(i)", "title": "F", "childrenIds": ["f\#(i + 1)", "f\#(i + 1)"], "data": {"list": {}}}"#)
+        }
+        items.append(#"{"id": "f30", "childrenIds": [], "data": {"tab": {"savedURL": "https://example.com/t"}}}"#)
+        let json = #"{"version": 1, "sidebar": {"containers": [{"spaces": [{"id": "s", "title": "S", "containerIDs": ["pinned", "p"]}], "items": [\#(items.joined(separator: ","))]}]}}"#
+        let start = Date()
+        let s = try parse(json)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+        XCTAssertTrue(s.warnings.contains { $0.contains("the rest skipped") })
+    }
+
     func testUnknownVersionParsesWithWarning() throws {
         let s = try parse(#"{"version": 99, "sidebar": {"containers": [{"spaces": [{"id": "s", "title": "S"}], "items": []}]}}"#)
         XCTAssertEqual(s.formatVersion, 99)
