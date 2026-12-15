@@ -3,7 +3,8 @@ import Foundation
 
 /// Adapts the ArcLiteImport tree to the app model: Spaces and their pinned tabs and folders.
 /// Folders keep their nesting, empty ones included. Arc's favourites are shared by every Space of a
-/// profile, so they go into a "Favorites" folder in the first Space of that profile only.
+/// profile, so they go into a "Favorites" folder in the first Space of that profile only; favourites
+/// of a profile no Space uses go into the first Space.
 /// Unpinned (Today) tabs are not imported.
 enum ArcImport {
     struct PinnedTab: Equatable {
@@ -35,7 +36,7 @@ enum ArcImport {
     static func spaces(from sidebar: ArcSidebar) -> [ImportedSpace] {
         var used = Set<String>()
         var profilesWithFavorites = Set<String>()
-        return sidebar.spaces.map { sp in
+        var result = sidebar.spaces.map { sp in
             var name = sp.title, n = 2
             while used.contains(name) { name = "\(sp.title) \(n)"; n += 1 }
             used.insert(name)
@@ -45,6 +46,28 @@ enum ArcImport {
             }
             return ImportedSpace(spec: SpaceSpec(name: name, colorHex: sp.colorHex, icon: sp.emoji ?? ""), pinned: pinned)
         }
+        // Favourites of a profile no Space uses (often Arc's default profile) would otherwise be lost.
+        // They go into the first Space, default profile first then by key, so a reimport finds the same
+        // folder by name and adds nothing.
+        let represented = Set(sidebar.spaces.map { $0.profile ?? "default" })
+        let orphans = sidebar.favoritesByProfile
+            .filter { !represented.contains($0.key) && !$0.value.isEmpty }
+            .sorted { ($0.key == "default" ? 0 : 1, $0.key) < ($1.key == "default" ? 0 : 1, $1.key) }
+        if !result.isEmpty {
+            var at = result[0].pinned.first.map { if case .folder("Favorites", _) = $0 { return 1 }; return 0 } ?? 0
+            for (profile, favs) in orphans {
+                result[0].pinned.insert(.folder(favoritesFolderName(profile: profile), favs.map(node)), at: at)
+                at += 1
+            }
+        }
+        return result
+    }
+
+    /// "Favorites" for the default profile, "Favorites (Name)" for a custom profile "custom:Name".
+    static func favoritesFolderName(profile: String) -> String {
+        if profile == "default" { return "Favorites" }
+        let name = profile.hasPrefix("custom:") ? String(profile.dropFirst("custom:".count)) : profile
+        return "Favorites (\(name))"
     }
 
     private static func node(_ n: ArcNode) -> Node {
