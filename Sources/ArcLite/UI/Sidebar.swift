@@ -54,10 +54,12 @@ final class SidebarView: NSView {
 
         addressBar.onSubmit = { [weak self] text in
             guard let self else { return }
-            self.browser.navigate(text, newTab: self.host.activeTab == nil)
-            self.window?.makeFirstResponder(self.host.activeTab?.webView)
+            // Cmd-Enter opens a new tab.
+            self.browser.navigate(text, newTab: self.host.activeTab == nil || CommandBar.commandHeld)
+            self.host.restoreContentFocus()
         }
         addressBar.onEndEditing = { [weak self] in self?.updateAddress() }
+        addressBar.onCancel = { [weak self] in self?.host.restoreContentFocus() }
 
         spaceTitle.lineBreakMode = .byTruncatingTail
 
@@ -685,7 +687,11 @@ final class TabRow: DraggableRow {
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
     override func clicked(count: Int) { if count == 1 { browser.select(tab, in: host) } }
-    override func otherMouseUp(with event: NSEvent) { browser.close(tab) }
+    // Middle-click closes; other extra buttons (Back, Forward on a mouse) must not.
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { super.otherMouseUp(with: event); return }
+        browser.close(tab)
+    }
     @objc private func closeTab() { browser.close(tab) }
 
     private var space: Space? { browser.spaces.first { $0.allTabs.contains { $0 === tab } } }
@@ -851,12 +857,12 @@ final class FolderRow: DraggableRow, NSTextFieldDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         if sel == #selector(NSResponder.cancelOperation(_:)) {
             finishRename(commit: false)
-            window?.makeFirstResponder(host.activeTab?.webView)
+            host.restoreContentFocus()
             return true
         }
         if sel == #selector(NSResponder.insertNewline(_:)) {
             finishRename(commit: true)
-            window?.makeFirstResponder(host.activeTab?.webView)
+            host.restoreContentFocus()
             return true
         }
         return false
