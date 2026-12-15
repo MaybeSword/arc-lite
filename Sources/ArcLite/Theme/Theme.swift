@@ -144,7 +144,8 @@ final class WallpaperWatcher {
             DispatchQueue.global(qos: .utility).async {
                 let p = PaletteExtractor.extract(cg, accents: n)
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    // A newer wallpaper may have started extracting meanwhile; an older result must not win.
+                    guard let self, self.lastKey == key else { return }
                     self.palette = p
                     Log.write("wallpaper: palette from \(url.lastPathComponent)")
                     self.onPalette?(p)
