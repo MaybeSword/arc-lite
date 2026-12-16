@@ -11,8 +11,8 @@ Keep that path stable to reuse the trial profile. Imported browsing data remains
 
 1. Quit Arc. Use **⌘K → Import from Arc**. Check multiple Spaces, nested folders, Favorites, Today order and duplicate links. History is optional. Repeat the import and check that existing tabs stay in place.
 2. Rename a tab, close another, quit and relaunch with the same config. Confirm the custom title survives and **⌘⇧T** reopens the closed tab in its original Space.
-3. Try a sign-in flow that uses a sized popup. Verify the site receives the result and the popup closes. Arc cookies and active sessions do not transfer.
-4. Try **Passwords → Passwords for This Site** with a disposable login before importing any real credentials. Confirm that a different HTTPS origin cannot fill it. Delete the test entry.
+3. Check that the sites you use most are still signed in after the import, in the right Space. Try a sign-in flow that uses a sized popup. Verify the site receives the result and the popup closes.
+4. Try **Passwords → Passwords for This Site** and **Passwords → Fill Address** on a site you trust. Confirm that a login is not offered on a different HTTPS site.
 5. Download two files with the same name. Check **⌘⇧J**, cancellation, Finder reveal, and that clearing the list leaves files intact. Check quarantine metadata before trusting downloaded software.
 6. Check notification allow, deny and reset in a normal desktop session. The WebKit page loads timed out in the restricted test environment.
 

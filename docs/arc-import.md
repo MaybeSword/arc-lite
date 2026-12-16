@@ -16,6 +16,29 @@ ArcLite can read Arc's sidebar file and recreate your Spaces and pinned tabs.
 
 History is off by default. When selected, ArcLite reads a temporary snapshot of the `History` database under `User Data/Default` or `User Data/Profile N` beside the sidebar file. Each linked profile's history goes to its first Space. Shared profiles are read once. ArcLite keeps the latest visit per Space and URL within your configured history limit. If an Arc profile is unavailable, the result reports the number of unreadable profiles. History import requires history recording to be enabled.
 
+## Sign-ins, passwords and addresses
+
+The import dialog has three more choices. They read each linked Arc profile's Chromium databases (`Cookies`, `Login Data`, `Login Data For Account`, `Web Data`) from private temporary copies. Arc's files are never written.
+
+Sign-ins and passwords are encrypted by Arc with a key in your login Keychain called **Arc Safe Storage**. Choosing either one makes macOS ask whether ArcLite may use that key. Enter your Mac password and choose **Allow**. If you deny it, the rest of the import still runs and the result says sign-ins and passwords were skipped. The key is used only during the import and is never stored.
+
+**Stay signed in (cookies).** Each Space gets the cookies of the Arc profile it used, in its own cookie store. Only cookies that keep you signed in to sites you use come across:
+
+| Left out | Why |
+|---|---|
+| Cookies of sites with no visit in the profile's history for 180 days | Not a site you use. If the history can't be read, this check is skipped |
+| Known analytics and advertising cookies (`_ga`, `_fbp`, `IDE` and similar) and cookies of ad and analytics domains | Tracking, not signing in |
+| Partitioned cookies (set inside embedded third-party frames) | WebKit keeps these separately; they are not sign-ins |
+| Expired cookies | |
+
+Session cookies (no expiry date) get a 14-day lifetime, so a sign-in survives ArcLite's first relaunch the way Arc's session restore kept it. A cookie already in ArcLite with the same name, domain and path is replaced. Some sites tie a session to the browser and will ask you to sign in again anyway.
+
+**Saved passwords.** Logins go into the macOS Keychain, shared by all Spaces, in the same store as **Passwords → Passwords for This Site**. Only HTTPS logins with a password are imported; "never save" entries are skipped. A login ArcLite already has for the same site and username is kept as it is.
+
+**Addresses.** Saved addresses (name, phone, email, street, city, region, postal code, country, company) are stored in the Keychain for **Passwords → Fill Address**. Duplicates are merged. Payment cards and saved form entries are not imported.
+
+The result notice gives the counts. The log has the full breakdown, for example how many tracker cookies were left out.
+
 Problems that do not stop the import (a tab without a URL, a dangling id, an unknown item kind)
 are written to the log file (`log-file`). A file that is missing, not JSON, or not an Arc
 sidebar stops the import with a message saying why.
@@ -38,7 +61,8 @@ sidebar stops the import with a message saying why.
 
 - Non-web URLs and URLs containing credentials.
 - Profiles, split views, easels, notes and other item kinds without a tab URL.
-- Cookies and passwords. Sign in to your sites again after importing.
+- Payment cards, saved form entries, extensions, Boosts and Arc's settings.
+- Cookies outside the rules above. Some sites ask you to sign in again.
 
 ## The ArcLiteImport module
 

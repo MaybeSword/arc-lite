@@ -1,0 +1,108 @@
+# Using ArcLite
+
+Everyday use, for people who know Arc and for people who don't. Every setting named here is described in [config.md](config.md).
+
+> ArcLite is a small, independently maintained browser. Read [Safety](#safety) at the end before relying on it for sensitive accounts.
+
+## The sidebar
+
+- **Pinned tabs** sit at the top. They stay until you unpin them (⌘D or right-click). Closing a pinned tab unloads it, and clicking it again returns to its pinned page.
+- **Today tabs** sit below **New Tab**, newest first. A Today tab you haven't used for 12 hours is closed and kept in the archive (`tab-archive-timeout`).
+- **Folders** nest. Right-click a tab and choose **Add to New Folder**, or right-click empty sidebar space and choose **New Folder**. Double-click a folder to rename it.
+- **Drag** to reorder. Drop a Today tab on the pinned section to pin it, or a pinned tab below New Tab to unpin it. Drop a tab on a Space button to move it there. Links dragged from a page or another app open where you drop them.
+- **Rename a tab** with right-click, **Rename Tab**. Save an empty name to go back to the page title.
+- ⌘S hides and shows the sidebar. `sidebar-position = right` moves it. `sidebar-auto-hide` hides it until the pointer reaches the edge.
+
+## Spaces
+
+A Space is a set of tabs with its own color, icon and, by default, its own cookies and logins. Being signed in to one account in one Space doesn't sign you in anywhere else.
+
+- Switch with ⌃1 to ⌃5, ⌥⌘← and ⌥⌘→, or the Space buttons at the bottom of the sidebar.
+- **Add, rename or remove Spaces in the config file**:
+
+  ```
+  space = personal,#759E90,house
+  space = school,auto,S
+  ```
+
+  The fields are name, color (`auto` takes an accent from your wallpaper) and icon (a name from the icon set, or a letter). Listing any `space` line replaces the built-in Personal and Work Spaces.
+- Renaming a Space in the config keeps its tabs, history and logins. Removing one hides it; adding the same name back later brings its tabs back.
+- `space-separate-cookies = false` makes all Spaces share one login store.
+
+## The command bar
+
+⌘K (or ⌘T for a new tab) opens the command bar. Type to search open tabs in every Space, your history, archived tabs, commands and the web. Start with `history:` or `archive:` to search only those. Search engine keywords are set with `search-engine` keys.
+
+## Peek and windows
+
+- **Peek**: a link from a pinned tab to another site, or any shift-click, opens in a floating card. Escape closes it; the expand button keeps it as a tab. Set `peek = shift-click` or `peek = off` to change this.
+- **Windows** (⌘N) share your Spaces and tabs. Each window shows its own Space. A page is on screen in one window at a time; the other window offers **Show Here**.
+- Sized sign-in popups open in their own window, so "Sign in with…" flows work. `popup-windows = false` keeps them in tabs.
+
+## History, archive and closed tabs
+
+- History is kept per Space. Turn it off with `history = false`.
+- ⌘⇧T reopens closed tabs in their original Space, also after a restart.
+- **History → Search Archive** finds tabs that were auto-archived or closed. Choosing one reopens it in its Space.
+- Clearing history or the archive also removes the backup copies on disk.
+
+## Passwords
+
+Logins are stored in the macOS Keychain and shared by every Space.
+
+- **Passwords → Passwords for This Site** shows the logins for the current HTTPS site after Touch ID or your Mac password. From there you can fill, add, update or delete a login.
+- Nothing is filled automatically. A login is only offered on the exact HTTPS origin it was saved for.
+- **Import from Arc** brings over Arc's saved passwords. **Passwords → Import Passwords from CSV** takes an export from Chrome, Safari, Firefox or a password manager. Delete the CSV afterwards; it is plain text.
+- Keychain entries survive deleting ArcLite. Remove them in Keychain Access by searching for "ArcLite.Passwords".
+
+## Addresses
+
+**Passwords → Fill Address** (or ⌘K, "Fill Address") fills the empty name, email, phone and address fields of the form on the page. If you have more than one saved address, it asks which. Addresses come from the Arc import and live in the Keychain ("ArcLite.Autofill").
+
+Payment cards are not stored or filled.
+
+## Downloads
+
+⌘⇧J lists downloads: progress, cancel, and reveal in Finder. Clearing the list leaves the files. Downloaded files carry macOS quarantine, so Gatekeeper checks apps before they first open.
+
+## Blocking and site styles
+
+- Ad and tracker blocking is on by default (`content-blocking`), using EasyList and EasyPrivacy, refreshed every few days. `content-blocker-allow = example.com` turns it off for one site.
+- Per-site CSS is ArcLite's take on Arc's Boosts. See [user-css.md](user-css.md).
+
+## Memory and tab lifecycle
+
+Most of a browser's memory belongs to its open pages. ArcLite saves memory by keeping fewer pages loaded:
+
+| After | What happens | Setting |
+|---|---|---|
+| 15 minutes in the background | Media stops and animations freeze (saves CPU) | `tab-freeze-timeout` |
+| 30 minutes in the background | The page is unloaded and reloads when you click it | `tab-discard-timeout` |
+| 12 hours unused (Today tabs) | The tab is archived | `tab-archive-timeout` |
+
+Pinned tabs stay loaded unless `tab-discard-pinned = true`. Tabs playing audio, and domains in `tab-freeze-exclude`, are never paused. Settings (⌘,) shows memory per Space. Details: [memory.md](memory.md).
+
+## Profiles for testing
+
+`--config PATH` runs ArcLite with a separate profile kept next to that file: its own tabs, cookies, history and Keychain entries.
+
+```sh
+open -n /Applications/ArcLite.app --args --config ~/arclite-test/config
+```
+
+## Troubleshooting
+
+- The log is at `~/Library/Logs/ArcLite/arclite.log` (**Help → Show Log**, or ⌘K, "Show Log").
+- `ArcLite --validate-config` checks the config and prints `file:line: message` for each problem.
+- If a site misbehaves, try `content-blocker-allow` for it, then reload with ⌘⇧R. Some sites only support Chromium; keep another browser around for those.
+- Your tabs and Spaces are saved in `~/Library/Application Support/ArcLite/state.json`, with a `.bak` copy. Back up that folder before big changes.
+
+## Safety
+
+ArcLite does not have a security team, bug bounty or automatic updates. You are responsible for keeping your copy up to date and deciding what you trust it with. In practice:
+
+- Keep macOS updated. It updates WebKit, the part that handles web content and does most of the protecting.
+- Rebuild and reinstall ArcLite regularly to pick up fixes.
+- Prefer HTTPS sites. Plain HTTP pages load, with an open lock in the address bar.
+- For banking, work and other high-stakes accounts, a mainstream browser is the safer choice.
+- Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
