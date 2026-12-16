@@ -47,4 +47,55 @@ final class RemoteControlTests: XCTestCase {
             XCTAssertTrue(JSONSerialization.isValidJSONObject(t.properties))
         }
     }
+
+    func testPolicySpacesAndBlockedSites() {
+        let open = RemotePolicy()
+        XCTAssertTrue(open.allows(space: "anything"))
+        XCTAssertFalse(open.blocks(host: "bank.com"))
+        let p = RemotePolicy(spaces: ["School", " job search "], blocked: ["https://www.Bank.com/login", "*.paypal.com", "mail.google.com"])
+        XCTAssertTrue(p.allows(space: "school")); XCTAssertTrue(p.allows(space: "Job Search"))
+        XCTAssertFalse(p.allows(space: "personal"))
+        XCTAssertEqual(p.blocked, ["bank.com", "paypal.com", "mail.google.com"])
+        for h in ["bank.com", "www.bank.com", "secure.bank.com", "paypal.com", "www.paypal.com", "mail.google.com"] { XCTAssertTrue(p.blocks(host: h), h) }
+        for h in ["notbank.com", "bank.com.evil.example", "google.com", "docs.google.com", ""] { XCTAssertFalse(p.blocks(host: h), h) }
+        XCTAssertTrue(p.blocks(URL(string: "https://Secure.Bank.com/x")))
+        XCTAssertTrue(p.blocks(host: "bank.com."), "trailing dot is the same site")
+        XCTAssertTrue(p.blocks(URL(string: "https://www.bank.com.:443/x")))
+        XCTAssertEqual(RemotePolicy(blocked: ["bank.com."]).blocked, ["bank.com"])
+    }
+
+    func testUploadsStayInTheFolder() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("arclite-upload-test-\(UUID().uuidString)")
+        let folder = base.appendingPathComponent("Uploads"), outside = base.appendingPathComponent("secret.txt")
+        try fm.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        try Data("ok".utf8).write(to: folder.appendingPathComponent("photo.png"))
+        try Data("ok".utf8).write(to: folder.appendingPathComponent("sub/doc.pdf"))
+        try Data("no".utf8).write(to: outside)
+        try fm.createSymbolicLink(at: folder.appendingPathComponent("link.txt"), withDestinationURL: outside)
+        try fm.createSymbolicLink(at: folder.appendingPathComponent("escape"), withDestinationURL: base)
+
+        XCTAssertEqual(try RemoteUploads.resolve(["photo.png", "sub/doc.pdf"], in: folder).map(\.lastPathComponent), ["photo.png", "doc.pdf"])
+        XCTAssertNoThrow(try RemoteUploads.resolve([folder.appendingPathComponent("photo.png").path], in: folder))
+        XCTAssertThrowsError(try RemoteUploads.resolve(["."], in: folder)) { XCTAssertTrue(($0 as? RemoteError)?.message.contains("folder itself") == true) }
+        for bad in ["../secret.txt", "link.txt", "escape/secret.txt", outside.path, "/etc/passwd", "~/.ssh/id_rsa", "sub", "missing.png", "sub/../../secret.txt"] {
+            XCTAssertThrowsError(try RemoteUploads.resolve([bad], in: folder), bad)
+        }
+        XCTAssertThrowsError(try RemoteUploads.resolve([], in: folder))
+    }
+
+    func testKeys() throws {
+        XCTAssertEqual(try RemoteKeys.parse("Enter").code, 36)
+        let st = try RemoteKeys.parse("Shift+Tab")
+        XCTAssertEqual(st.code, 48); XCTAssertTrue(NSEvent.ModifierFlags(rawValue: st.flags).contains(.shift))
+        XCTAssertNoThrow(try RemoteKeys.parse("Meta+a"))
+        XCTAssertNoThrow(try RemoteKeys.parse("Control+a"))
+        for bad in ["Meta+q", "Meta+w", "Meta+v", "cmd+c", "Meta+Shift+a", "Hyper+a", "NoSuchKey", ""] {
+            XCTAssertThrowsError(try RemoteKeys.parse(bad), bad)
+        }
+        XCTAssertEqual(RemoteKeys.character("A")?.plain, "a")
+        XCTAssertEqual(RemoteKeys.character("?")?.plain, "/")
+        XCTAssertEqual(RemoteKeys.character("é")?.code, 0)
+    }
 }

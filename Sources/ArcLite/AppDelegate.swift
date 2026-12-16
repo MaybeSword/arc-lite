@@ -134,7 +134,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             act("Toggle Sidebar", "toggle-sidebar"), act("Command Bar", "command-bar"), .separator(),
             act("Reload Page", "reload"), act("Reload Ignoring Cache", "hard-reload"), .separator(),
             act("Zoom In", "zoom-in"), act("Zoom Out", "zoom-out"), act("Actual Size", "zoom-reset"), .separator(),
-            act("Volume Up", "volume-up"), act("Volume Down", "volume-down"), act("Reset Volume", "volume-reset"),
+            act("Volume Up", "volume-up"), act("Volume Down", "volume-down"), act("Reset Volume", "volume-reset"), .separator(),
+            act("Stop Remote Control", "stop-remote-control"),
         ])
         sub("History", [
             act("Back", "back"), act("Forward", "forward"), .separator(),

@@ -339,6 +339,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
             }
         case "import-arc": importArc()
         case "volume-up", "volume-down", "volume-reset": changeVolume(action)
+        case "stop-remote-control":
+            ConfigManager.shared.set("remote-control", "false")
+            showNotice("Remote control is off. Turn it back on with remote-control = true.")
         case "fill-address": MainActor.assumeIsolated { fillAddress() }
         case "find": commandBar.show(newTab: false, find: true)
         case "last-tab": if let t = sidebarOrder(activeSpace).last { select(t) }
@@ -701,6 +704,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
         configurePageTools(cfg)
         installSiteTweaks(cfg)
+        installRemoteFrames(cfg)
         // Without this the user agent has no "Version/… Safari/…" part and sites like Gmail call the
         // browser unsupported. ArcLite runs the system's WebKit, the same engine as the installed Safari.
         cfg.applicationNameForUserAgent = Self.safariUserAgentSuffix
@@ -1476,6 +1480,9 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.targetFrame?.isMainFrame == true, remoteBlocksNavigation(webView, to: navigationAction.request.url) {
+            decisionHandler(.cancel); return
+        }
         if navigationAction.shouldPerformDownload { decisionHandler(.download); return }
         // Shift-click, or a link from a pinned tab to another site: Peek.
         if let (t, sp) = tab(for: webView), let u = navigationAction.request.url, navigationAction.targetFrame?.isMainFrame == true,
@@ -1677,14 +1684,17 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping () -> Void) {
-        dialogAlert(message, frame: frame).beginSheetModal(for: webView.window ?? window) { _ in completionHandler() }
+        let a = dialogAlert(message, frame: frame)
+        trackDialog(webView, kind: "alert", message: message, alert: a)
+        a.beginSheetModal(for: webView.window ?? window) { [weak self] _ in self?.untrackDialog(webView); completionHandler() }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (Bool) -> Void) {
         let a = dialogAlert(message, frame: frame)
         a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
-        a.beginSheetModal(for: webView.window ?? window) { completionHandler($0 == .alertFirstButtonReturn) }
+        trackDialog(webView, kind: "confirm", message: message, alert: a)
+        a.beginSheetModal(for: webView.window ?? window) { [weak self] r in self?.untrackDialog(webView); completionHandler(r == .alertFirstButtonReturn) }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
@@ -1695,7 +1705,11 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         field.stringValue = defaultText ?? ""
         a.accessoryView = field
         a.window.initialFirstResponder = field
-        a.beginSheetModal(for: webView.window ?? window) { completionHandler($0 == .alertFirstButtonReturn ? field.stringValue : nil) }
+        trackDialog(webView, kind: "prompt", message: prompt, defaultText: defaultText, alert: a, field: field)
+        a.beginSheetModal(for: webView.window ?? window) { [weak self] r in
+            self?.untrackDialog(webView)
+            completionHandler(r == .alertFirstButtonReturn ? field.stringValue : nil)
+        }
     }
 
     /// "Leave this page?" for pages with unsaved changes, when they are navigated away or reloaded.
@@ -1707,11 +1721,13 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         a.messageText = "Leave this page?"
         a.informativeText = "\(frame.securityOrigin.host.isEmpty ? "This page" : frame.securityOrigin.host) may have changes that aren't saved."
         a.addButton(withTitle: "Leave"); a.addButton(withTitle: "Stay")
-        a.beginSheetModal(for: webView.window ?? window) { completionHandler($0 == .alertFirstButtonReturn) }
+        trackDialog(webView, kind: "beforeunload", message: a.informativeText, alert: a)
+        a.beginSheetModal(for: webView.window ?? window) { [weak self] r in self?.untrackDialog(webView); completionHandler(r == .alertFirstButtonReturn) }
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping ([URL]?) -> Void) {
+        if let files = takeRemoteUpload(webView, parameters) { completionHandler(files); return }
         let p = NSOpenPanel()
         p.allowsMultipleSelection = parameters.allowsMultipleSelection
         // <input webkitdirectory> picks folders only.
