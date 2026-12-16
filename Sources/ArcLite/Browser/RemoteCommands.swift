@@ -230,6 +230,16 @@ extension BrowserController {
     }
 }
 
+extension BrowserController {
+    /// A tab or popup opened by a page an agent is driving is watched the same way, so a redirect inside it
+    /// to a blocked site is stopped too.
+    func remoteInheritDriving(from opener: WKWebView, to child: WKWebView) {
+        MainActor.assumeIsolated {
+            if RemoteState.shared.isDriving(opener) { RemoteState.shared.driving[ObjectIdentifier(child)] = Date() }
+        }
+    }
+}
+
 /// WKUserContentController keeps a strong reference to its handler; this indirection keeps RemoteState a singleton.
 final class RemoteStateProxy: NSObject, WKScriptMessageHandler {
     static let shared = RemoteStateProxy()

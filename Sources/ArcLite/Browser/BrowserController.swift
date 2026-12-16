@@ -1365,7 +1365,10 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // target=_blank and window.open: a new tab in the same Space. The web view must be built from
         // WebKit's configuration so window.opener and postMessage (OAuth/SSO popups) keep working.
+        // An agent's page can't escape the blocklist by opening a new tab or popup.
+        if remoteBlocksNavigation(webView, to: navigationAction.request.url) { return nil }
         let w = WKWebView(frame: current.content.bounds, configuration: configuration)
+        remoteInheritDriving(from: webView, to: w)
         var source = tab(for: webView)
         let parentSpace = source?.1 ?? popupWindows[ObjectIdentifier(webView)]?.space ?? peekSpaces[ObjectIdentifier(webView)] ?? activeSpace
         if config.bool("popup-windows"), windowFeatures.width != nil || windowFeatures.height != nil {
