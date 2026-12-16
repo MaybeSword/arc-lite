@@ -68,7 +68,7 @@ ArcLite is not affiliated with The Browser Company. This comparison is based on 
 | Easels, Notes | ❌ | Arc has since dropped Notes |
 | Arc Capture | ❌ | Use macOS screenshots (⌘⇧5) |
 | Arc Max (AI) | ❌ | |
-| Chrome extensions | ❌ | |
+| Chrome extensions | ❌ | Built-in volume control, YouTube Shorts and recommendation hiding, Reels and TikTok feed blocking replace common ones |
 
 ## Data and privacy
 

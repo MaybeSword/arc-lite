@@ -5,6 +5,8 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- Per-tab volume from 0 to 600% (⌥⌘↑, ⌥⌘↓, ⌥⌘0).
+- YouTube Shorts hiding (on by default), recommendation and comment hiding (off), Instagram Reels blocking and TikTok feed and scroll blocking (on).
 - Import from Arc can bring over each profile's bookmarks as a Bookmarks folder.
 - HTTPS-first navigation (`https-first`, on by default on macOS 15.2+), with phishing and malware warnings and HTTPS upgrades for known hosts set explicitly.
 - Import from Arc can now bring over sign-in cookies (only sites visited in the last 180 days, without tracker, ad, expired or embedded third-party cookies), saved passwords and addresses, per Arc profile.

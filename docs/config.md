@@ -154,6 +154,16 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `content-blocker-update-interval` | duration (e.g. 90s, 15m, 1h) | `4d` | How often downloaded filter lists are fetched again. 0 downloads once and keeps that copy. |
 | `https-first` | bool | `true` | Try HTTPS first for every page and fall back to plain HTTP only when a site has no HTTPS (macOS 15.2 or later; new tabs). |
 
+### Sites
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `youtube-hide-shorts` | bool | `true` | Hide YouTube Shorts shelves, tabs and links; a Shorts link opens as a normal video. |
+| `youtube-hide-recommendations` | bool | `false` | Hide YouTube's home feed, related videos and end-screen suggestions. Also in the command bar. |
+| `youtube-hide-comments` | bool | `false` | Hide comments under YouTube videos. |
+| `instagram-block-reels` | bool | `true` | Block Instagram Reels pages and hide links to them. Posts, stories and messages still work. |
+| `tiktok-block-scrolling` | bool | `true` | Block TikTok's For You, Following and Explore feeds and scrolling to the next video. A link to one video still opens. |
+
 ### Spaces
 
 | Key | Type | Default | Description |
@@ -165,7 +175,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `keybind` | mods+key=action | `cmd+shift+j=downloads`<br>`cmd+t=new-tab`<br>`cmd+w=close-tab`<br>`cmd+shift+t=reopen-closed-tab`<br>`cmd+r=reload`<br>`cmd+shift+r=hard-reload`<br>`cmd+[=back`<br>`cmd+]=forward`<br>`cmd+l=focus-address`<br>`cmd+k=command-bar`<br>`cmd+s=toggle-sidebar`<br>`ctrl+tab=next-tab`<br>`ctrl+shift+tab=previous-tab`<br>`cmd+alt+right=next-space`<br>`cmd+alt+left=previous-space`<br>`ctrl+1=goto-space:1`<br>`ctrl+2=goto-space:2`<br>`ctrl+3=goto-space:3`<br>`ctrl+4=goto-space:4`<br>`ctrl+5=goto-space:5`<br>`cmd+1=goto-tab:1`<br>`cmd+2=goto-tab:2`<br>`cmd+3=goto-tab:3`<br>`cmd+4=goto-tab:4`<br>`cmd+5=goto-tab:5`<br>`cmd+6=goto-tab:6`<br>`cmd+7=goto-tab:7`<br>`cmd+8=goto-tab:8`<br>`cmd+9=last-tab`<br>`cmd+d=pin-tab`<br>`cmd+shift+comma=reload-config`<br>`cmd+comma=open-settings`<br>`cmd+equal=zoom-in`<br>`cmd+minus=zoom-out`<br>`cmd+0=zoom-reset`<br>`cmd+shift+c=copy-url`<br>`cmd+f=find`<br>`cmd+n=new-window`<br>`cmd+shift+equal=zoom-in`<br>`cmd+g=find-next`<br>`cmd+shift+g=find-previous`<br>`cmd+p=print`<br>`cmd+alt+i=web-inspector`<br>`cmd+alt+u=view-source` | Shortcut. Adds to the defaults; "cmd+t=unbind" removes one, "clear" removes all. Actions: new-tab, close-tab, reopen-closed-tab, reload, hard-reload, back, forward, focus-address, command-bar, toggle-sidebar, next-tab, previous-tab, next-space, previous-space, goto-space:N, goto-tab:N, last-tab, pin-tab, reload-config, open-config, open-settings, zoom-in, zoom-out, zoom-reset, copy-url, import-arc, fill-address, find, find-next, find-previous, print, web-inspector, view-source, downloads, new-window, new-folder, reopen-closed-window, unbind. *Repeatable.* |
+| `keybind` | mods+key=action | `cmd+shift+j=downloads`<br>`cmd+t=new-tab`<br>`cmd+w=close-tab`<br>`cmd+shift+t=reopen-closed-tab`<br>`cmd+r=reload`<br>`cmd+shift+r=hard-reload`<br>`cmd+[=back`<br>`cmd+]=forward`<br>`cmd+l=focus-address`<br>`cmd+k=command-bar`<br>`cmd+s=toggle-sidebar`<br>`ctrl+tab=next-tab`<br>`ctrl+shift+tab=previous-tab`<br>`cmd+alt+right=next-space`<br>`cmd+alt+left=previous-space`<br>`ctrl+1=goto-space:1`<br>`ctrl+2=goto-space:2`<br>`ctrl+3=goto-space:3`<br>`ctrl+4=goto-space:4`<br>`ctrl+5=goto-space:5`<br>`cmd+1=goto-tab:1`<br>`cmd+2=goto-tab:2`<br>`cmd+3=goto-tab:3`<br>`cmd+4=goto-tab:4`<br>`cmd+5=goto-tab:5`<br>`cmd+6=goto-tab:6`<br>`cmd+7=goto-tab:7`<br>`cmd+8=goto-tab:8`<br>`cmd+9=last-tab`<br>`cmd+d=pin-tab`<br>`cmd+shift+comma=reload-config`<br>`cmd+comma=open-settings`<br>`cmd+equal=zoom-in`<br>`cmd+minus=zoom-out`<br>`cmd+0=zoom-reset`<br>`cmd+shift+c=copy-url`<br>`cmd+f=find`<br>`cmd+n=new-window`<br>`cmd+shift+equal=zoom-in`<br>`cmd+g=find-next`<br>`cmd+shift+g=find-previous`<br>`cmd+p=print`<br>`cmd+alt+i=web-inspector`<br>`cmd+alt+u=view-source`<br>`cmd+alt+up=volume-up`<br>`cmd+alt+down=volume-down`<br>`cmd+alt+0=volume-reset` | Shortcut. Adds to the defaults; "cmd+t=unbind" removes one, "clear" removes all. Actions: new-tab, close-tab, reopen-closed-tab, reload, hard-reload, back, forward, focus-address, command-bar, toggle-sidebar, next-tab, previous-tab, next-space, previous-space, goto-space:N, goto-tab:N, last-tab, pin-tab, reload-config, open-config, open-settings, zoom-in, zoom-out, zoom-reset, copy-url, import-arc, fill-address, find, find-next, find-previous, print, web-inspector, view-source, volume-up, volume-down, volume-reset, downloads, new-window, new-folder, reopen-closed-window, unbind. *Repeatable.* |
 
 ### Pages
 

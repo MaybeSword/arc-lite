@@ -51,7 +51,7 @@ ArcLite keeps the parts of Arc that shape daily work and leaves out the rest. It
 | Engine | Chromium | WebKit (Safari's engine), updated with macOS |
 | Memory | Chromium-level | Much lower; idle tabs are paused, then unloaded |
 | Settings | Settings screens | One text file, applied the moment you save it ([docs/config.md](docs/config.md)) |
-| Extensions | Chrome Web Store | None. Built-in ad and tracker blocking, and per-site CSS instead of Boosts |
+| Extensions | Chrome Web Store | None. Built in instead: ad and tracker blocking, per-tab volume up to 600%, YouTube Shorts and recommendation hiding, Instagram Reels and TikTok feed blocking, per-site CSS instead of Boosts |
 | Accounts and sync | Arc account, sync across devices | None. Everything stays on your Mac |
 | Profiles | Profiles assigned to Spaces | Each Space has its own cookie store; no separate Profile objects |
 | Passwords | Chromium password manager | macOS Keychain, filled on request after Touch ID or your password |
@@ -196,6 +196,7 @@ Problems show as a notice at the bottom of the window and in `~/Library/Logs/Arc
 | ⌘S | Toggle sidebar |
 | ⌘⇧C | Copy page URL |
 | ⌘⇧J | Downloads |
+| ⌥⌘↑ ⌥⌘↓ ⌥⌘0 | Tab volume up, down, reset |
 | ⌘F | Find in page |
 | ⌘N | New window |
 | ⌘, / ⌘⇧, | Settings, reload config |

@@ -65,6 +65,24 @@ Payment cards are not stored or filled.
 
 ⌘⇧J lists downloads: progress, cancel, and reveal in Finder. Clearing the list leaves the files. Downloaded files carry macOS quarantine, so Gatekeeper checks apps before they first open.
 
+## YouTube, Instagram and TikTok
+
+Built-in replacements for extensions like Unhook, plus limits on short-video feeds. Each is a config key; the YouTube ones are also in the command bar (⌘K, type "YouTube").
+
+| Setting | Default | What it does |
+|---|---|---|
+| `youtube-hide-shorts` | on | Hides Shorts shelves, tabs and links. A Shorts link opens as a normal video |
+| `youtube-hide-recommendations` | off | Hides the home feed, related videos and end-screen suggestions |
+| `youtube-hide-comments` | off | Hides comments |
+| `instagram-block-reels` | on | Blocks Reels pages and hides links to them. Posts, stories and messages still work |
+| `tiktok-block-scrolling` | on | Blocks the For You, Following and Explore feeds and scrolling to the next video. A link to one video still opens |
+
+The Instagram and TikTok limits are deliberately not one-click toggles: change them in the config file.
+
+## Volume
+
+Each tab has its own volume, like the Volume Master extension: **⌥⌘↑** and **⌥⌘↓** (also in View and the command bar), **⌥⌘0** to reset. It goes from 0 to 600%. Above 100%, WebKit needs one click in the page first; the notice tells you when. A few players that stream from another site can't go above 100%. The volume lasts until the tab closes.
+
 ## Blocking and site styles
 
 - Ad and tracker blocking is on by default (`content-blocking`), using EasyList and EasyPrivacy, refreshed every few days. `content-blocker-allow = example.com` turns it off for one site.

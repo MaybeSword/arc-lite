@@ -76,6 +76,7 @@ enum Schema {
         "next-space", "previous-space", "goto-space:N", "goto-tab:N", "last-tab", "pin-tab", "reload-config", "open-config", "open-settings",
         "zoom-in", "zoom-out", "zoom-reset", "copy-url", "import-arc", "fill-address", "find",
         "find-next", "find-previous", "print", "web-inspector", "view-source",
+        "volume-up", "volume-down", "volume-reset",
         "downloads", "new-window", "new-folder", "reopen-closed-window",
         "unbind",
     ]
@@ -287,6 +288,23 @@ enum Schema {
                   description: "How often downloaded filter lists are fetched again. 0 downloads once and keeps that copy.",
                   category: "Privacy"),
 
+        // Sites
+        OptionDef(key: "youtube-hide-shorts", kind: .bool, defaults: ["true"],
+                  description: "Hide YouTube Shorts shelves, tabs and links; a Shorts link opens as a normal video.",
+                  category: "Sites"),
+        OptionDef(key: "youtube-hide-recommendations", kind: .bool, defaults: ["false"],
+                  description: "Hide YouTube's home feed, related videos and end-screen suggestions. Also in the command bar.",
+                  category: "Sites"),
+        OptionDef(key: "youtube-hide-comments", kind: .bool, defaults: ["false"],
+                  description: "Hide comments under YouTube videos.",
+                  category: "Sites"),
+        OptionDef(key: "instagram-block-reels", kind: .bool, defaults: ["true"],
+                  description: "Block Instagram Reels pages and hide links to them. Posts, stories and messages still work.",
+                  category: "Sites"),
+        OptionDef(key: "tiktok-block-scrolling", kind: .bool, defaults: ["true"],
+                  description: "Block TikTok's For You, Following and Explore feeds and scrolling to the next video. A link to one video still opens.",
+                  category: "Sites"),
+
         // Safety
         OptionDef(key: "https-first", kind: .bool, defaults: ["true"],
                   description: "Try HTTPS first for every page and fall back to plain HTTP only when a site has no HTTPS (macOS 15.2 or later; new tabs).",
@@ -318,6 +336,7 @@ enum Schema {
                       "cmd+shift+c=copy-url", "cmd+f=find", "cmd+n=new-window",
                       "cmd+shift+equal=zoom-in", "cmd+g=find-next", "cmd+shift+g=find-previous", "cmd+p=print",
                       "cmd+alt+i=web-inspector", "cmd+alt+u=view-source",
+                      "cmd+alt+up=volume-up", "cmd+alt+down=volume-down", "cmd+alt+0=volume-reset",
                   ],
                   description: "Shortcut. Adds to the defaults; \"cmd+t=unbind\" removes one, \"clear\" removes all. Actions: \(actions.joined(separator: ", ")).",
                   category: "Keybinds", repeatable: true, appendsToDefaults: true),

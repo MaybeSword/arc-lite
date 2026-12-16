@@ -179,6 +179,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         archive.maxEntries = c.int("archive-max-entries")
         archive.keep = c.duration("archive-keep")
         archive.prune()
+        if changed.contains(where: { ["youtube-", "instagram-", "tiktok-"].contains(where: $0.hasPrefix) }) { pushSiteTweaks() }
         if changed.contains(where: { $0.hasPrefix("space") }) { syncSpaces() }
         wallpaper.configure(interval: c.duration("wallpaper-poll-interval"), colors: c.int("wallpaper-palette-colors"),
                             enabled: c.string("theme") == "wallpaper")
@@ -331,6 +332,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 showNotice("Copied \(u.absoluteString)")
             }
         case "import-arc": importArc()
+        case "volume-up", "volume-down", "volume-reset": changeVolume(action)
         case "fill-address": MainActor.assumeIsolated { fillAddress() }
         case "find": commandBar.show(newTab: false, find: true)
         case "last-tab": if let t = sidebarOrder(activeSpace).last { select(t) }
@@ -418,6 +420,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             out.append(.init(title: "Web Inspector", subtitle: "", icon: "settings") { [weak self] in self?.perform("web-inspector") })
             out.append(.init(title: "Close Tab", subtitle: "", icon: "close") { [weak self] in self?.close(t) })
         }
+        out += siteTweakCommands()
         for (i, s) in spaces.enumerated() where i != activeSpaceIndex {
             out.append(.init(title: "Switch to \(s.spec.name)", subtitle: "", icon: SpaceIcon.isIcon(s.spec.icon) ? s.spec.icon : "spaces") { [weak self] in self?.switchSpace(to: i) })
         }
@@ -659,6 +662,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             cfg.defaultWebpagePreferences.preferredHTTPSNavigationPolicy = .automaticFallbackToHTTP
         }
         configurePageTools(cfg)
+        installSiteTweaks(cfg)
         // Pages may open windows only in response to a click, like Safari's popup blocking.
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
         userCSS.install(into: cfg.userContentController)
@@ -1373,6 +1377,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         guard let (t, s) = tab(for: webView) else { return }
         if config.bool("history"), let u = webView.url { history.record(url: u, title: webView.title ?? t.title, space: s.spec.name) }
         fetchFavicon(for: t)
+        restoreVolume(t)
         if t === activeTab { sidebar.updateAddress() }
     }
 
@@ -1444,6 +1449,20 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
            let u = navigationAction.request.url {
             openTab(url: u, in: tab(for: webView)?.1 ?? popupWindows[ObjectIdentifier(webView)]?.space ?? peekSpaces[ObjectIdentifier(webView)], select: false)
             decisionHandler(.cancel); return
+        }
+        // YouTube Shorts open as normal videos; Instagram Reels and the TikTok feed don't load.
+        if navigationAction.targetFrame?.isMainFrame == true, let u = navigationAction.request.url {
+            switch siteTweakDecision(for: u) {
+            case .allow: break
+            case .redirect(let to):
+                decisionHandler(.cancel)
+                webView.load(URLRequest(url: to))
+                return
+            case .block(let why):
+                decisionHandler(.cancel)
+                showNotice(why)
+                return
+            }
         }
         if let u = navigationAction.request.url, NavigationPolicy.isExternal(u) {
             decisionHandler(.cancel)
