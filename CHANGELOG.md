@@ -5,6 +5,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- Closing a tab now shows the tab you used before it instead of its sidebar neighbor (often the last pinned tab). `close-tab-selects = below` or `above` brings back neighbor selection.
 - YouTube ad blocking (`youtube-block-ads`, on by default): video ads removed from the player data, any that still start muted and skipped, feed and sidebar ads hidden.
 - Remote control: real mouse and keyboard input, embedded frames, page dialogs (`arclite_dialog`), uploads from one folder (`arclite_upload`), Space limits (`remote-control-space`), a site blocklist (`remote-control-block`), an orange outline while an agent works, and View ▸ Stop Remote Control.
 - Remote control (`remote-control`, off by default) and a built-in MCP server (`ArcLite --mcp`) so Claude Code, Codex and scripts can drive ArcLite.

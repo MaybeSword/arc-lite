@@ -504,6 +504,18 @@ final class BrowserController: NSObject, NSWindowDelegate {
         for w in windows where w.selectedID(in: sp) == tab.id { w.setSelected(next, in: sp) }
     }
 
+    /// The tab to show after closing `tab`. `order` is the sidebar from top to bottom.
+    /// recent: the tab used before it (so ⌘T then ⌘W goes back where you were).
+    /// below / above: its neighbor in the sidebar, the other side at the end of the list.
+    static func tabAfterClosing(_ tab: Tab, order: [Tab], mode: String) -> Tab? {
+        let rest = order.filter { $0 !== tab }
+        guard !rest.isEmpty else { return nil }
+        if mode == "recent" { return rest.max { $0.lastActive < $1.lastActive } }
+        let idx = order.firstIndex { $0 === tab } ?? 0
+        if mode == "above" { return rest[max(0, min(idx - 1, rest.count - 1))] }
+        return rest[min(idx, rest.count - 1)]
+    }
+
     /// `remember: false` keeps the tab out of reopen-closed-tab history (download-only tabs).
     func close(_ tab: Tab, remember: Bool = true) {
         if remember && !tab.dirtyFrames.isEmpty {
@@ -526,9 +538,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private func finishClose(_ tab: Tab, remember: Bool) {
         guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
+        let mode = config.string("close-tab-selects")
+        let next = Self.tabAfterClosing(tab, order: sp.pinned + sp.today.reversed(), mode: mode)
         if tab.pinned {
             // Closing a pinned tab unloads it and sends it back to its pinned URL (Arc behavior).
-            replaceSelection(of: tab, in: sp, with: sp.today.last?.id)
+            replaceSelection(of: tab, in: sp, with: next?.id)
             unload(tab)
             tab.url = tab.pinnedURL ?? tab.url
         } else {
@@ -539,12 +553,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 archive.add(url: u, title: tab.title, space: sp.spec.name, auto: false)
             }
             if closedTabs.count > keep { closedTabs.removeFirst(closedTabs.count - keep) }
-            let order = sp.pinned + sp.today.reversed()
-            let idx = order.firstIndex { $0 === tab } ?? 0
             sp.today.removeAll { $0 === tab }
             destroy(tab)
-            let rest = sp.pinned + sp.today.reversed()
-            replaceSelection(of: tab, in: sp, with: rest.isEmpty ? nil : rest[min(idx, rest.count - 1)].id)
+            replaceSelection(of: tab, in: sp, with: next?.id)
         }
         refreshWindows(showing: sp)
         scheduleSave()

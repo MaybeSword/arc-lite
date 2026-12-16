@@ -126,6 +126,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `tab-discard-pinned` | bool | `false` | Pinned tabs can be frozen and discarded like other tabs. Off keeps them loaded. |
 | `tab-freeze-exclude` | string | *(unset)* | Domain never frozen or discarded (subdomains included). *Repeatable.* |
 | `tab-archive-timeout` | duration (e.g. 90s, 15m, 1h) | `12h` | Today (unpinned) tabs unused this long are closed and moved to the archive, like Arc. 0 = never. |
+| `close-tab-selects` | recent \| below \| above | `recent` | Which tab to show after closing one. recent: the tab you used before it. below or above: its neighbor in the sidebar. |
 | `closed-tab-history` | integer 0...1000 | `100` | How many closed tabs reopen-closed-tab remembers. 0 turns it off. |
 | `peek` | pinned \| shift-click \| off | `pinned` | Peek opens a link in a floating card over the page. pinned: links from a pinned tab to another site, and shift-click. shift-click: only shift-click. off: never. |
 | `tab-lazy-restore` | bool | `true` | Restored tabs load only when first selected. |
