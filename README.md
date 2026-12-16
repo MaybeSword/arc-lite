@@ -128,6 +128,8 @@ ArcLite is not a big, professionally maintained browser. Large browsers have sec
 What protects you:
 
 - **The web engine is Apple's.** Page rendering, JavaScript, the sandbox around web content and TLS certificate checks are WebKit's, and macOS security updates update them. Keep macOS up to date. This matters more than anything else on this list.
+- Known phishing and malware sites get Safari's red warning page.
+- Pages are tried over HTTPS first, and fall back to plain HTTP only when a site has no HTTPS.
 - Downloads are quarantined, so Gatekeeper checks downloaded apps.
 - Plain-HTTP password prompts are blocked. Site permissions such as camera, microphone, location and notifications are asked per site.
 - Passwords and addresses live in the macOS Keychain, not in files.
@@ -137,7 +139,7 @@ What is on you:
 - **Bugs in ArcLite's own code** (sidebar, permissions, downloads, the import, the password fill) are not reviewed by anyone but the maintainer and occasional automated audits. Fixes come when the maintainer needs them. You may need to find and fix problems yourself.
 - **There are no automatic updates.** Pull, build and reinstall to get fixes. Check the commit history now and then.
 - **Ad-hoc signing:** every rebuild looks like a new app to macOS. Expect Keychain and privacy prompts again after you update.
-- **Plain HTTP is allowed** (the address bar shows an open lock). Type `https://` or prefer sites that use it.
+- **Sites without HTTPS still load** over plain HTTP (the address bar shows an open lock). Don't type passwords or personal details on those pages.
 - **Some private WebKit settings** are used for features like Picture in Picture. A macOS update can change or break them.
 - **The Arc import decrypts your Arc sign-ins and passwords** with your permission. Run it only on your own Mac and account.
 - **For banking, work accounts or anything high-stakes**, consider keeping a mainstream browser (Safari, Chrome, Firefox) for those sites.

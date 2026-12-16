@@ -5,12 +5,14 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- HTTPS-first navigation (`https-first`, on by default on macOS 15.2+), with phishing and malware warnings and HTTPS upgrades for known hosts set explicitly.
 - Import from Arc can now bring over sign-in cookies (only sites visited in the last 180 days, without tracker, ad, expired or embedded third-party cookies), saved passwords and addresses, per Arc profile.
 - **Passwords → Fill Address** fills a form's empty name, contact and address fields from a saved address.
 - Arc migration: Favorites, history, Keychain logins, downloads list, tab renaming, closed-tab restore after restart.
 - Documentation for users and forks: usage guide, Arc comparison, security policy, forking guide.
 
 ### Fixed
+- The plain-HTTP exception now covers web pages only; ArcLite's own requests must use HTTPS.
 - Space renames no longer share cookies between Spaces; clearing history removes its backups; insecure HTTP sign-in prompts are blocked; downloads are quarantined.
 
 ## 0.1.0 — 2026-10-26

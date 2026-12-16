@@ -152,6 +152,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `content-blocker-list` | string | `https://easylist.to/easylist/easylist.txt`<br>`https://easylist.to/easylist/easyprivacy.txt` | Adblock Plus style filter list: an https URL or a file path (relative to the config folder). Any value replaces the defaults. *Repeatable.* |
 | `content-blocker-allow` | string | *(unset)* | Site where nothing is blocked (subdomains included), e.g. example.com. *Repeatable.* |
 | `content-blocker-update-interval` | duration (e.g. 90s, 15m, 1h) | `4d` | How often downloaded filter lists are fetched again. 0 downloads once and keeps that copy. |
+| `https-first` | bool | `true` | Try HTTPS first for every page and fall back to plain HTTP only when a site has no HTTPS (macOS 15.2 or later; new tabs). |
 
 ### Spaces
 

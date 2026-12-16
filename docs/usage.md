@@ -103,6 +103,7 @@ ArcLite does not have a security team, bug bounty or automatic updates. You are 
 
 - Keep macOS updated. It updates WebKit, the part that handles web content and does most of the protecting.
 - Rebuild and reinstall ArcLite regularly to pick up fixes.
-- Prefer HTTPS sites. Plain HTTP pages load, with an open lock in the address bar.
+- Pages are tried over HTTPS first. A site without HTTPS loads over plain HTTP with an open lock in the address bar: don't type anything sensitive there.
+- A red **Deceptive Website Warning** means the site is a reported phishing or malware page. Choose **Go Back**.
 - For banking, work and other high-stakes accounts, a mainstream browser is the safer choice.
 - Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).

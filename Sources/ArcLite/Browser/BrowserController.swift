@@ -651,6 +651,13 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private func makeConfiguration(for space: Space) -> WKWebViewConfiguration {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = dataStore(for: space)
+        // Safari's protections, set explicitly so they never depend on a default: warnings for known
+        // phishing and malware sites, and HTTPS for hosts known to support it.
+        cfg.preferences.isFraudulentWebsiteWarningEnabled = true
+        cfg.upgradeKnownHostsToHTTPS = true
+        if #available(macOS 15.2, *), config.bool("https-first") {
+            cfg.defaultWebpagePreferences.preferredHTTPSNavigationPolicy = .automaticFallbackToHTTP
+        }
         configurePageTools(cfg)
         // Pages may open windows only in response to a click, like Safari's popup blocking.
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false

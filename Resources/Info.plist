@@ -22,9 +22,10 @@
   <key>NSMicrophoneUsageDescription</key><string>A website you're on wants to use the microphone.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>A website you're on wants to know your location.</string>
   <key>NSLocationUsageDescription</key><string>A website you're on wants to know your location.</string>
-  <!-- A browser must load plain-http sites; without this WebKit fails them with NSURLErrorDomain -1022. -->
+  <!-- A browser must load plain-http sites; without this WebKit fails them with NSURLErrorDomain -1022.
+       The exception covers web content only: ArcLite's own requests (filter lists, favicons) still need HTTPS. -->
   <key>NSAppTransportSecurity</key>
-  <dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+  <dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

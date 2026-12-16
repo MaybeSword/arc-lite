@@ -287,6 +287,11 @@ enum Schema {
                   description: "How often downloaded filter lists are fetched again. 0 downloads once and keeps that copy.",
                   category: "Privacy"),
 
+        // Safety
+        OptionDef(key: "https-first", kind: .bool, defaults: ["true"],
+                  description: "Try HTTPS first for every page and fall back to plain HTTP only when a site has no HTTPS (macOS 15.2 or later; new tabs).",
+                  category: "Privacy"),
+
         // Spaces
         OptionDef(key: "space", kind: .custom("Name,color|auto,icon", validateSpace),
                   defaults: ["Personal,auto,house", "Work,auto,briefcase"],

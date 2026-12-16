@@ -34,10 +34,10 @@ These are known and accepted for now. They are not vulnerabilities to report, bu
 
 - **No automatic updates.** A fixed bug stays in your copy until you rebuild.
 - **Ad-hoc code signing.** Local builds aren't signed with a Developer ID, so macOS asks for Keychain and privacy permissions again after each rebuild.
-- **Plain HTTP is allowed** app-wide. The address bar shows an open lock, but there is no HTTPS-only mode or downgrade warning yet.
+- **Plain HTTP pages still load** when a site has no HTTPS. ArcLite tries HTTPS first (`https-first`, macOS 15.2 or later) and falls back silently; the address bar then shows an open lock. There is no warning before the fallback.
 - **Some private WebKit preferences are used** (for example for Picture in Picture). macOS updates can change how they behave.
 - **The Web Inspector** can be turned on with `developer-extras`.
-- **No Safe Browsing service.** Unlike Chrome and Safari, ArcLite does not check pages against a phishing and malware list. Content blocking stops many trackers, not malicious sites.
+- **Phishing and malware warnings come from WebKit**, the same service Safari uses. ArcLite turns it on explicitly. It only knows sites that are already reported.
 - **No security team, fuzzing or outside audit.** The code has had automated reviews, recorded in the git history, but no professional audit.
 
 ## How sensitive data is stored

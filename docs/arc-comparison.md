@@ -79,6 +79,8 @@ ArcLite is not affiliated with The Browser Company. This comparison is based on 
 | Password manager | 🟡 | macOS Keychain, filled on request after Touch ID. No automatic fill or password generator |
 | Address autofill | 🟡 | Passwords → Fill Address, on request |
 | Payment card autofill | ❌ | |
+| Phishing and malware warnings | ✅ | WebKit's, the same as Safari |
+| HTTPS-first | ✅ | Falls back to HTTP when a site has none (macOS 15.2+) |
 | Sync across devices | ❌ | |
 | iOS app | ❌ | |
 | Automatic updates | ❌ | Build and install new versions yourself |
