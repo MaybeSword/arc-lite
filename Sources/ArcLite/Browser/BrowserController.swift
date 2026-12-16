@@ -623,6 +623,38 @@ final class BrowserController: NSObject, NSWindowDelegate {
         scheduleSave()
     }
 
+    /// Deletes a folder with everything in it, after asking. Its tabs go to the archive, so
+    /// Search Archive can bring any of them back.
+    func deleteFolderAndTabs(_ f: Folder, in space: Space) {
+        let tabs = f.tabs
+        guard !tabs.isEmpty else { deleteFolder(f, in: space); return }
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(f.name)” and its \(tabs.count) tab\(tabs.count == 1 ? "" : "s")?"
+        var info = "The tabs are closed and kept in the archive (History → Search Archive)."
+        if tabs.contains(where: { !$0.dirtyFrames.isEmpty }) { info += " Text you entered on some of these pages will be lost." }
+        alert.informativeText = info
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self, space.root.folder(f.id) != nil else { return }
+            let gone = Set(f.tabs.map(\.id))
+            for t in f.tabs {
+                if let u = t.pinnedURL ?? t.url { self.archive.add(url: u, title: t.title, space: space.spec.name, auto: false) }
+            }
+            _ = space.detach(f.id)
+            let next = (space.pinned + space.today.reversed()).first { !gone.contains($0.id) }?.id
+            for t in tabs {
+                self.replaceSelection(of: t, in: space, with: next)
+                self.destroy(t)
+            }
+            self.rebuildSidebars()
+            self.refreshWindows(showing: space)
+            self.scheduleSave()
+        }
+    }
+
     func move(_ tab: Tab, toSpace i: Int) {
         guard spaces.indices.contains(i), let from = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         from.detach(tab.id)

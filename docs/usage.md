@@ -8,7 +8,7 @@ Everyday use, for people who know Arc and for people who don't. Every setting na
 
 - **Pinned tabs** sit at the top. They stay until you unpin them (⌘D or right-click). Closing a pinned tab unloads it, and clicking it again returns to its pinned page.
 - **Today tabs** sit below **New Tab**, newest first. A Today tab you haven't used for 12 hours is closed and kept in the archive (`tab-archive-timeout`).
-- **Folders** nest. Right-click a tab and choose **Add to New Folder**, or right-click empty sidebar space and choose **New Folder**. Double-click a folder to rename it.
+- **Folders** nest. Right-click a tab and choose **Add to New Folder**, or right-click empty sidebar space and choose **New Folder**. Double-click a folder to rename it. Right-click a folder for **Delete Folder (Keep Tabs)**, which moves its contents up a level, or **Delete Folder and Tabs…**, which asks first and sends the tabs to the archive.
 - **Drag** to reorder. Drop a Today tab on the pinned section to pin it, or a pinned tab below New Tab to unpin it. Drop a tab on a Space button to move it there. Links dragged from a page or another app open where you drop them.
 - **Rename a tab** with right-click, **Rename Tab**. Save an empty name to go back to the page title.
 - ⌘S hides and shows the sidebar. `sidebar-position = right` moves it. `sidebar-auto-hide` hides it until the pointer reaches the edge.

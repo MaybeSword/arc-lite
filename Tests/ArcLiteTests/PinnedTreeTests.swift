@@ -114,6 +114,16 @@ final class PinnedTreeTests: XCTestCase {
         XCTAssertNil(s.root.folder(f.id))
     }
 
+    func testDeleteFolderAndTabsRemovesEverythingInside() {
+        let (s, _, f, g) = sample()
+        XCTAssertEqual(f.tabs.map(\.title), ["b", "c"])
+        _ = s.detach(f.id)
+        XCTAssertEqual(titles(s), ["a", "d"])
+        XCTAssertNil(s.root.folder(f.id))
+        XCTAssertNil(s.root.folder(g.id), "nested folders go too")
+        XCTAssertEqual(todayRows(s), ["y", "x"], "Today tabs are untouched")
+    }
+
     func testSavedTreeRoundTripKeepsEmptyAndCollapsedFolders() throws {
         let (s, _, f, _) = sample()
         f.collapsed = true

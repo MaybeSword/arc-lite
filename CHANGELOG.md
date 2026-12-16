@@ -5,6 +5,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- **Delete Folder and Tabs…** in the folder menu: deletes a folder with everything in it after asking; the tabs go to the archive.
 - Per-tab volume from 0 to 600% (⌥⌘↑, ⌥⌘↓, ⌥⌘0).
 - YouTube Shorts hiding (on by default), recommendation and comment hiding (off), Instagram Reels blocking and TikTok feed and scroll blocking (on).
 - Import from Arc can bring over each profile's bookmarks as a Bookmarks folder.

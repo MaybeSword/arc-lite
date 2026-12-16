@@ -918,6 +918,7 @@ final class FolderRow: DraggableRow, NSTextFieldDelegate {
         m.addItem(withTitle: folder.collapsed ? "Expand" : "Collapse", action: #selector(toggle), keyEquivalent: "").target = self
         m.addItem(.separator())
         m.addItem(withTitle: "Delete Folder (Keep Tabs)", action: #selector(deleteFolder), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Delete Folder and Tabs…", action: #selector(deleteFolderAndTabs), keyEquivalent: "").target = self
         return m
     }
 
@@ -929,6 +930,7 @@ final class FolderRow: DraggableRow, NSTextFieldDelegate {
     }
     @objc private func toggle() { browser.toggleFolder(folder) }
     @objc private func deleteFolder() { if let space { browser.deleteFolder(folder, in: space) } }
+    @objc private func deleteFolderAndTabs() { if let space { browser.deleteFolderAndTabs(folder, in: space) } }
 }
 
 /// "New Tab" row above the Today tabs.
