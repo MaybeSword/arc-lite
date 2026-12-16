@@ -1,4 +1,5 @@
 import WebKit
+import JavaScriptCore
 import XCTest
 @testable import ArcLite
 
@@ -116,6 +117,11 @@ final class WebNotificationsTests: XCTestCase {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
         bridge.install(on: cfg, permissions: saved)
+        if ProcessInfo.processInfo.environment["ARCLITE_HEADLESS"] == "1" {
+            let page = ScriptPage(frame: .zero, configuration: cfg)
+            page.start(URL(string: origin)!, bridge: bridge)
+            return page
+        }
         let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), configuration: cfg)
         let loader = Loader()
         let loaded = expectation(description: "loaded")
@@ -128,6 +134,7 @@ final class WebNotificationsTests: XCTestCase {
     }
 
     private func run(_ js: String, in wv: WKWebView) throws -> Any? {
+        if let page = wv as? ScriptPage { return try page.run(js) }
         let e = expectation(description: js)
         var out: Result<Any, Error>?
         wv.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { out = $0; e.fulfill() }
@@ -185,5 +192,51 @@ final class WebNotificationsTests: XCTestCase {
     func testScriptCarriesSavedAnswersAsJSON() {
         let s = WebNotifications.script(granted: ["https://a.example": "granted"])
         XCTAssertTrue(s.contains(#"{"https:\/\/a.example":"granted"}"#) || s.contains(#"{"https://a.example":"granted"}"#), s)
+    }
+}
+
+/// Exercise the installed script and native reply handler in process when
+/// WebKit cannot start its content process. Desktop runs use WKWebView above.
+private final class ScriptPage: WKWebView {
+    private let context = JSContext()!
+    private var address: URL?
+    override var url: URL? { address }
+
+    func start(_ url: URL, bridge: WebNotifications) {
+        address = url
+        let origin = SitePermissions.origin(of: url)!
+        context.setObject(origin, forKeyedSubscript: "pageOrigin" as NSString)
+        let send: @convention(block) (JSValue, JSValue, JSValue) -> Void = { [weak self] message, resolve, reject in
+            guard let self, let body = message.toDictionary() as? [String: Any] else { return }
+            bridge.handle(body, in: self, mainFrame: true, scheme: url.scheme!, host: url.host!, port: url.port ?? 0) { value, error in
+                if let error { reject.call(withArguments: [error]) }
+                else { resolve.call(withArguments: [value ?? NSNull()]) }
+            }
+        }
+        context.setObject(send, forKeyedSubscript: "sendNative" as NSString)
+        context.evaluateScript("""
+            var window = globalThis, location = {origin: pageOrigin}, navigator = {permissions:{query(){}}};
+            class Event { constructor(type) { this.type = type } }
+            class EventTarget { dispatchEvent() {} }
+            var setTimeout = f => Promise.resolve().then(f);
+            var webkit = {messageHandlers:{arcliteNotify:{
+                postMessage: body => new Promise((ok, fail) => sendNative(body, ok, fail))
+            }}};
+            """)
+        for script in configuration.userContentController.userScripts {
+            context.evaluateScript(script.source)
+            XCTAssertNil(context.exception)
+        }
+    }
+
+    override func refreshNotificationPermission(origin: String, state: String) {
+        guard origin == address.flatMap(SitePermissions.origin(of:)) else { return }
+        context.objectForKeyedSubscript("__arclitePermissionChanged")?.call(withArguments: [state])
+    }
+
+    func run(_ js: String) throws -> Any? {
+        context.evaluateScript("globalThis.answer = undefined; (async () => { " + js + " })().then(v => answer = v, e => answer = String(e))")
+        XCTAssertNil(context.exception)
+        return try XCTUnwrap(context.objectForKeyedSubscript("answer")?.toObject())
     }
 }

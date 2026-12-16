@@ -54,8 +54,7 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
         for view in views.allObjects {
             guard let key = view.url.flatMap(SitePermissions.origin(of:)) else { continue }
             let state = permissions.decision(for: key, [.notifications]).map { $0 ? "granted" : "denied" } ?? "default"
-            view.callAsyncJavaScript("if(location.origin === origin) window.__arclitePermissionChanged?.(state)",
-                                     arguments: ["origin": key, "state": state], in: nil, in: .page, completionHandler: nil)
+            view.refreshNotificationPermission(origin: key, state: state)
         }
     }
 
@@ -131,19 +130,25 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
 
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
-        guard let body = m.body as? [String: Any], let type = body["type"] as? String, let wv = m.webView else {
+        guard let body = m.body as? [String: Any], let wv = m.webView else {
             replyHandler(nil, "bad message"); return
         }
         let o = m.frameInfo.securityOrigin
-        guard m.frameInfo.isMainFrame,
-              let key = SitePermissions.origin(scheme: o.protocol, host: o.host, port: o.port),
+        handle(body, in: wv, mainFrame: m.frameInfo.isMainFrame, scheme: o.protocol, host: o.host,
+               port: o.port, replyHandler: replyHandler)
+    }
+
+    func handle(_ body: [String: Any], in wv: WKWebView, mainFrame: Bool, scheme: String, host: String,
+                port: Int, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard mainFrame, let type = body["type"] as? String,
+              let key = SitePermissions.origin(scheme: scheme, host: host, port: port),
               wv.url.flatMap(SitePermissions.origin(of:)) == key else {
             replyHandler(nil, "invalid origin"); return
         }
         switch type {
         case "request":
             guard let askPermission else { replyHandler("denied", nil); return }
-            askPermission(key, o.host, wv) { [weak self] allowed in
+            askPermission(key, host, wv) { [weak self] allowed in
                 if allowed { self?.requestSystemAuthorization() }
                 replyHandler(allowed ? "granted" : "denied", nil)
             }
@@ -153,7 +158,7 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
             let content = UNMutableNotificationContent()
             content.title = String((body["title"] as? String ?? "").prefix(200))
             content.body = String((body["body"] as? String ?? "").prefix(1000))
-            content.subtitle = o.host
+            content.subtitle = host
             if (body["silent"] as? Bool) != true { content.sound = .default }
             let tag = String((body["tag"] as? String ?? "").prefix(256))
             if !tag.isEmpty, let previous = shown.first(where: { $0.value.origin == key && $0.value.tag == tag })?.key {
@@ -214,5 +219,12 @@ final class WeakReplyHandler: NSObject, WKScriptMessageHandlerWithReply {
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard let target else { replyHandler(nil, "gone"); return }
         target.userContentController(c, didReceive: m, replyHandler: replyHandler)
+    }
+}
+
+extension WKWebView {
+    @objc dynamic func refreshNotificationPermission(origin: String, state: String) {
+        callAsyncJavaScript("if(location.origin === origin) window.__arclitePermissionChanged?.(state)",
+                            arguments: ["origin": origin, "state": state], in: nil, in: .page, completionHandler: nil)
     }
 }

@@ -22,3 +22,19 @@ Keep that path stable to reuse the trial profile. Imported browsing data remains
 - Closing a tab checks tracked unsent text. It cannot detect every website's custom unload handler.
 - Download retry and per-site blocked-popup controls remain unfinished.
 - Live authentication, Keychain operations, real-profile imports, and video wallpaper decoding still need desktop verification.
+
+## Running all tests
+
+Use a folder containing the EasyList and EasyPrivacy snapshots, named `easylist.txt` and `easyprivacy.txt`. The full runner reads the current Arc sidebar and system wallpapers. Set `ARC_SIDEBAR_FILE` to use a separate sidebar export. The importer reports aggregate counts.
+
+```sh
+FILTER_LIST_DIR=/path/to/lists scripts/test-full.sh
+```
+
+On hosts that cannot launch WebKit content processes, use the explicit in-process mode.
+
+```sh
+ARCLITE_HEADLESS=1 FILTER_LIST_DIR=/path/to/lists scripts/test-full.sh
+```
+
+This runs the same notification assertions using JavaScriptCore, a minimal DOM adapter and the native message handler. It does not verify WebKit IPC or Notification Center delivery. Run the desktop mode on an unrestricted Mac for those WebKit checks. The headless runner locates FFmpeg for the video test. ArcLite itself only attempts software decoding when you explicitly set `ARCLITE_FFMPEG` to a trusted absolute executable path, and only for system desktop videos after native decoding fails.

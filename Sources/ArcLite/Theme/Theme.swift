@@ -207,11 +207,34 @@ final class WallpaperWatcher {
                     generator.maximumSize = CGSize(width: 256, height: 256)
                     generator.appliesPreferredTrackTransform = true
                     let frame = try? await generator.image(at: .zero).image
-                    await MainActor.run { completion(frame) }
+                    let image = frame ?? softwareThumbnail(file)
+                    await MainActor.run { completion(image) }
                 }
             } else {
                 DispatchQueue.main.async { completion(img) }
             }
         }
+    }
+
+    /// Optional software decoder for Macs where Quick Look and AVFoundation cannot
+    /// decode the system Aerial codec. Never run a tool selected by a web page or PATH.
+    private static func softwareThumbnail(_ file: URL) -> CGImage? {
+        guard let path = ProcessInfo.processInfo.environment["ARCLITE_FFMPEG"],
+              path.hasPrefix("/"), file.isFileURL,
+              file.resolvingSymlinksInPath().path.hasPrefix("/System/Library/Desktop Pictures/") else { return nil }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: path)
+        task.arguments = ["-nostdin", "-loglevel", "error", "-protocol_whitelist", "file",
+                          "-i", file.path, "-frames:v", "1", "-vf", "scale=256:256:force_original_aspect_ratio=decrease",
+                          "-f", "image2pipe", "-vcodec", "png", "pipe:1"]
+        let output = Pipe()
+        task.standardOutput = output
+        task.standardError = FileHandle.nullDevice
+        do { try task.run() } catch { return nil }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8) { if task.isRunning { task.terminate() } }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        guard task.terminationStatus == 0, let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(src, 0, nil)
     }
 }
