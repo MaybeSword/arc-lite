@@ -286,3 +286,17 @@ extension BrowserController {
         ]
     }
 }
+
+extension BrowserController {
+    /// "Version/26.6 Safari/605.1.15", from the installed Safari (same WebKit as ArcLite), else from macOS.
+    static let safariUserAgentSuffix: String = {
+        let plist = NSDictionary(contentsOfFile: "/Applications/Safari.app/Contents/Info.plist")
+        var version = plist?["CFBundleShortVersionString"] as? String ?? ""
+        if version.isEmpty {
+            let v = ProcessInfo.processInfo.operatingSystemVersion
+            version = "\(v.majorVersion).\(v.minorVersion)"
+        }
+        let parts = version.split(separator: ".").prefix(2)
+        return "Version/\(parts.joined(separator: ".")) Safari/605.1.15"
+    }()
+}

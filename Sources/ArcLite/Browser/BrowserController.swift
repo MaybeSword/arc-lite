@@ -695,6 +695,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
         configurePageTools(cfg)
         installSiteTweaks(cfg)
+        // Without this the user agent has no "Version/… Safari/…" part and sites like Gmail call the
+        // browser unsupported. ArcLite runs the system's WebKit, the same engine as the installed Safari.
+        cfg.applicationNameForUserAgent = Self.safariUserAgentSuffix
         // Pages may open windows only in response to a click, like Safari's popup blocking.
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
         userCSS.install(into: cfg.userContentController)
