@@ -1,96 +1,136 @@
 # ArcLite
 
-A small Arc-style browser for macOS. It has Spaces with separate cookies, pinned tabs and folders, a Liquid Glass look, colors taken from your wallpaper, and one plain text config file in the style of Ghostty.
+A small Arc-style browser for macOS. Vertical tabs in a sidebar, Spaces that keep their own logins,
+pinned tabs and folders, a command bar, and colors that follow your wallpaper. It runs on WebKit,
+the engine Safari uses, and it's built to use as little memory as it can.
 
-It runs on WebKit (the engine in Safari), so it uses much less memory than a Chromium browser.
+![ArcLite with the sidebar, pinned folders and Spaces](docs/screenshot.png)
 
-## Build and run
+## Why I made this
 
-Runs on macOS 14 or later (Liquid Glass needs macOS 26). Building needs Xcode 26 or later (the macOS 26 SDK). There are no third-party dependencies.
+I liked how Arc works: tabs on the side, Spaces for work and personal stuff, pinned tabs that
+reset when you close them, and tabs that clean themselves up after a day. Two things kept bugging
+me. It's a Chromium browser, so it gets heavy fast, and it isn't getting new features anymore.
+
+So this is the part of Arc I actually use, on top of WebKit, in plain Swift with no dependencies.
+Everything you'd want to change is in one text file, the way Ghostty does it.
+
+## Memory
+
+Measured with `bench/run.sh`: the same pages, a fresh profile, and the total of the app plus every
+WebKit process it owns (what Activity Monitor calls Memory).
+
+MEMORY_TABLE
+
+Most of the drop comes from two defaults: ads and trackers are blocked, so news sites load a lot
+less, and tabs you haven't looked at in 30 minutes are unloaded until you click them. Pinned tabs,
+and tabs playing sound or using the camera, are never unloaded. [docs/memory.md](docs/memory.md)
+explains how it works.
+
+## What works
+
+- Spaces, each with its own cookies and logins. Switch with ⌃1 to ⌃5.
+- Pinned tabs with nested folders, drag to reorder, pinned tabs going back to their URL when closed.
+- Unpinned tabs archived after 12 hours, searchable afterwards with `archive:` in the command bar.
+- A command bar (⌘K) for open tabs, history, commands and search.
+- Peek: links from a pinned tab to another site open in a floating card.
+- Frosted glass sidebar, Liquid Glass on macOS 26, colors picked from your wallpaper with text
+  kept readable on any of them.
+- Ad and tracker blocking with EasyList and EasyPrivacy, on by default, with a per-site allow list.
+- Import from Arc: Spaces, pinned tabs, folders and Space colors. It only reads Arc's file.
+- Your own CSS for every page or for one site, applied live as you save.
+- Multiple windows, find in page, downloads, zoom.
+
+## What doesn't work yet
+
+- Browser extensions. WebKit in an app can't run Chrome or Safari extensions.
+- Sync between Macs.
+- A built-in password manager. 1Password, Bitwarden and the like work through their desktop
+  apps' autofill, not through an extension.
+- Split view, Little Arc, Boosts (user CSS covers part of it) and the favourites row.
+- Importing Arc's unpinned tabs, history or logins. Arc doesn't keep logins in a file ArcLite can
+  read anyway.
+
+## Build it
+
+You need macOS 14 or later and Xcode 26 or later. Nothing else.
 
 ```sh
-cd ~/dev/arc-lite
-./scripts/build-app.sh      # builds build/ArcLite.app and regenerates docs/config.md
+git clone <this repo> arclite
+cd arclite
+./scripts/build-app.sh      # builds build/ArcLite.app
 open build/ArcLite.app
-swift test                  # unit tests
+swift test                  # the tests
 ```
 
-Copy `build/ArcLite.app` to `/Applications` if you want it in Launchpad. The app is signed ad hoc, so the first launch from Finder may need right-click, Open.
+The build is signed ad hoc, so macOS may ask you to confirm the first launch (right-click the app,
+Open). [PUBLISHING.md](PUBLISHING.md) has the steps for a signed, notarized release.
 
-## Config
+## Setting it up
 
-One file: `~/.config/arclite/config`. It is created on first launch with every option listed and commented out. Save the file and the browser applies the change right away.
+The first launch writes `~/.config/arclite/config` with every option in it, commented out.
+Change a line, save, and the browser picks it up right away. ⌘, opens a small Settings window
+for the things people change most (when tabs get unloaded, blocking), and it writes to the
+same file.
 
-- Every key, its default and the priority rules: [docs/config.md](docs/config.md)
-- A complete sample setup: [examples/config](examples/config)
-- Open it from the menu (ArcLite, Open Config), with ⌘, or from the command bar.
+```
+space = Personal,auto,house
+space = Work,#5e81ac,briefcase
+tab-discard-timeout = 30m
+sidebar-position = right
+```
+
+Every option is in [docs/config.md](docs/config.md), and [examples/config](examples/config) is a
+full setup to copy from. If a line is wrong, a small notice says which file and line, and the
+rest of the file still applies.
 
 ```sh
 APP=build/ArcLite.app/Contents/MacOS/ArcLite
-$APP --validate-config   # exit 0 = valid, 1 = problems, printed as file:line: message
-$APP --show-config       # effective config
-$APP --list-options      # every key with its description
-$APP --config PATH       # run with another config (state is kept next to it)
+$APP --validate-config      # check the file without starting the browser
+$APP --list-options         # every option with a short description
+$APP --config PATH          # run with a different config and its own profile
 ```
 
-Problems show as a small notice at the bottom of the window. The same text goes to `~/Library/Logs/ArcLite/arclite.log`.
+## Moving over from Arc
 
-## Import from Arc
+Quit Arc first so its sidebar file is fully written. Then in ArcLite press ⌘K and pick Import
+from Arc. Spaces, pinned tabs and folders show up; running it again doesn't duplicate anything.
+Details in [docs/arc-import.md](docs/arc-import.md).
 
-1. Quit Arc (so its sidebar file is fully written).
-2. In ArcLite press ⌘K, type `Import from Arc`, press Enter.
-3. Spaces, pinned tabs and folders appear. Space colors and emoji come along. Importing again does not duplicate tabs.
+## Keys
 
-ArcLite only reads `~/Library/Application Support/Arc/StorableSidebar.json` (change it with `arc-import-path`). It never writes to Arc's folder. Cookies, passwords, history and Today tabs are not imported. Details: [docs/arc-import.md](docs/arc-import.md).
-
-## Sidebar, windows and Peek
-
-- **Drag** tabs and folders to reorder them. Drop a Today tab on the pinned section to pin it, or a pinned tab below New Tab to unpin it. Drop a tab on a Space button to move it there. Links dragged in from a page or another app open where you drop them.
-- **Folders** nest. Right-click a tab and choose Add to New Folder, or right-click empty sidebar space and choose New Folder. Double-click a folder (or right-click, Rename Folder) to rename it in place.
-- **Windows** (⌘N) share the same Spaces and tabs. Each window shows its own Space and selected tab. A page is on screen in one window at a time; the other window shows "Show Here".
-- **Peek**: a link from a pinned tab to another site, or any shift-click, opens in a floating card. Escape closes it, the expand button keeps it as a tab. `peek = shift-click` or `peek = off` changes this.
-
-## History, archive and blocking
-
-- The command bar mixes in pages you visited and tabs you closed. Type `history:` or `archive:` first to search only those. Choosing an archived tab reopens it in its own Space. History is kept per Space in `history.json`, closed and auto-archived tabs in `archive.json`, both next to `state.json`.
-- `content-blocking = true` turns on ad and tracker blocking with EasyList and EasyPrivacy (downloaded only while it is on, cached, refreshed every 4 days). `content-blocker-allow = example.com` turns it off for one site. Details: [docs/design/06-sidebar-windows-blocking.md](docs/design/06-sidebar-windows-blocking.md).
-
-## Engine version
-
-There is no Chromium version to bump. ArcLite uses the WebKit that ships with macOS, so a macOS update updates the engine. Why WebKit and not Chromium: [docs/design/01-engine-webkit.md](docs/design/01-engine-webkit.md).
-
-## Default keys
-
-| Key | Action |
+| Key | What it does |
 |---|---|
-| ⌘T | New tab (opens the command bar) |
+| ⌘T | New tab |
 | ⌘K | Command bar |
 | ⌘L | Address field |
-| ⌘W, ⌘⇧T | Close tab, reopen closed tab |
-| ⌃1 to ⌃5, ⌥⌘← ⌥⌘→ | Switch Space |
+| ⌘W, ⌘⇧T | Close tab, reopen it |
+| ⌃1 to ⌃5 | Go to a Space |
 | ⌃Tab, ⌃⇧Tab | Next, previous tab |
-| ⌘D | Pin or unpin tab |
-| ⌘S | Toggle sidebar |
-| ⌘⇧, | Reload config |
-| ⌘, | Open config |
+| ⌘D | Pin or unpin |
+| ⌘S | Show or hide the sidebar |
 | ⌘F | Find in page |
 | ⌘N | New window |
+| ⌘, | Settings |
 | Shift-click a link | Peek |
 
-Change any of them with `keybind = ...`. `keybind = cmd+s=unbind` removes one.
+Any of them can be changed with `keybind = ...` in the config.
 
-## Layout
+## Where things are
 
 | Path | What |
 |---|---|
-| `Sources/ArcLite/Config` | Schema, parser, watcher, keybinds |
-| `Sources/ArcLite/Browser` | Window controller, tabs, Spaces, tab lifecycle, user CSS |
-| `Sources/ArcLite/UI` | Sidebar, address bar, command bar, glass |
-| `Sources/ArcLite/Theme` | Theme rules and wallpaper watcher |
-| `Sources/ArcLitePalette` | Palette extraction and contrast (module) |
-| `Sources/ArcLiteImport` | Arc sidebar parser (module) |
-| `docs/design` | Notes on each design choice |
+| `Sources/ArcLite/Browser` | Tabs, Spaces, suspending, blocking, history |
+| `Sources/ArcLite/UI` | Sidebar, command bar, glass, Settings, icons |
+| `Sources/ArcLite/Config` | The config schema, parser and file watcher |
+| `Sources/ArcLite/Theme` | Wallpaper watching and theme rules |
+| `Sources/ArcLitePalette` | Picking colors from the wallpaper |
+| `Sources/ArcLiteImport` | Reading Arc's sidebar file |
+| `Resources/Icons` | The icon set, as SVG |
+| `bench` | Memory benchmark and soak test |
+| `docs` | How the pieces work |
 
 ## License
 
-MIT. See [LICENSE](LICENSE). No code from Flecha or Crest is used.
+MIT. See [LICENSE](LICENSE). Contributions are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) has
+the short version of how.
