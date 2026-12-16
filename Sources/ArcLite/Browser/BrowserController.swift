@@ -978,6 +978,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             guard let u = URL(string: st.url) else { return nil }
             let t = Tab(url: u, title: st.title, pinned: pinned, lastActive: st.lastActive ?? Date())
             if pinned { t.pinnedURL = st.pinnedURL.flatMap(URL.init(string:)) ?? u }
+            t.arcID = st.arcID
             return t
         }
         s.root.items = []
@@ -1016,7 +1017,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 // The folder path is only for older builds reading the flat list.
                 let path = s.depth(of: t.id) > 0 ? s.root.parent(of: t.id).map { s.path(of: $0.folder) } : nil
                 return .init(url: t.url?.absoluteString ?? "about:blank", title: t.title, pinnedURL: t.pinnedURL?.absoluteString,
-                             lastActive: t.lastActive, folder: path?.replacingOccurrences(of: " › ", with: " / "))
+                             lastActive: t.lastActive, folder: path?.replacingOccurrences(of: " › ", with: " / "), arcID: t.arcID)
             }
             state.spaces[s.spec.name] = .init(pinned: s.pinned.map(st), today: s.today.map(st),
                                               activeIndex: s.allTabs.firstIndex { $0.id == s.activeTabID },

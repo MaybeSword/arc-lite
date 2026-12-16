@@ -74,6 +74,8 @@ final class Tab {
     /// from reloading forever.
     var lastCrashReload: Date?
     var observations: [NSKeyValueObservation] = []
+    /// The Arc item this tab was imported from, so a later import recognizes it (see ArcImport.merge).
+    var arcID: String?
 
     init(url: URL?, title: String = "", pinned: Bool = false, lastActive: Date = Date()) {
         self.url = url
@@ -109,7 +111,7 @@ final class Space {
 
 /// What is saved between launches (~/Library/Application Support/ArcLite/state.json).
 struct SavedState: Codable {
-    struct SavedTab: Codable, Equatable { var url: String; var title: String; var pinnedURL: String?; var lastActive: Date?; var folder: String? }
+    struct SavedTab: Codable, Equatable { var url: String; var title: String; var pinnedURL: String?; var lastActive: Date?; var folder: String?; var arcID: String? = nil }
     /// `pinned` is flat with "Outer / Inner" folder names, so older builds can still read the file;
     /// `pinnedTree` keeps the real folder tree, empty and collapsed folders included.
     struct SavedSpace: Codable {
