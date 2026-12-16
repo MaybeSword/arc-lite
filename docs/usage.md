@@ -83,6 +83,10 @@ The Instagram and TikTok limits are deliberately not one-click toggles: change t
 
 Each tab has its own volume, like the Volume Master extension: **⌥⌘↑** and **⌥⌘↓** (also in View and the command bar), **⌥⌘0** to reset. It goes from 0 to 600%. Above 100%, WebKit needs one click in the page first; the notice tells you when. A few players that stream from another site can't go above 100%. The volume lasts until the tab closes.
 
+## Remote control
+
+Claude Code, Codex and scripts can drive ArcLite when `remote-control = true`. See [remote-control.md](remote-control.md), including what it means for your accounts.
+
 ## Blocking and site styles
 
 - Ad and tracker blocking is on by default (`content-blocking`), using EasyList and EasyPrivacy, refreshed every few days. `content-blocker-allow = example.com` turns it off for one site.

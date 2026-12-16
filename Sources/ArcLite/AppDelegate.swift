@@ -6,6 +6,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// URLs and files AppKit hands over before applicationDidFinishLaunching (launch by clicking a link).
     private var pendingURLs: [URL] = []
 
+    func applicationWillTerminate(_ notification: Notification) {
+        // The token is only good while this copy runs.
+        RemoteControlFile.remove()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let cm = ConfigManager.shared
         cm.ensureDefaultFile()

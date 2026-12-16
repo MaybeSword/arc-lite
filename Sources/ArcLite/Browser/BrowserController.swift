@@ -180,6 +180,12 @@ final class BrowserController: NSObject, NSWindowDelegate {
         archive.keep = c.duration("archive-keep")
         archive.prune()
         if changed.contains(where: { ["youtube-", "instagram-", "tiktok-"].contains(where: $0.hasPrefix) }) { pushSiteTweaks() }
+        if changed.contains("remote-control") || changed.contains("remote-control-port") {
+            MainActor.assumeIsolated {
+                RemoteControl.shared.browser = self
+                RemoteControl.shared.update(enabled: c.bool("remote-control"), port: c.int("remote-control-port"))
+            }
+        }
         if changed.contains(where: { $0.hasPrefix("space") }) { syncSpaces() }
         wallpaper.configure(interval: c.duration("wallpaper-poll-interval"), colors: c.int("wallpaper-palette-colors"),
                             enabled: c.string("theme") == "wallpaper")

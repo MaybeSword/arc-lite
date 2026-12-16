@@ -44,6 +44,8 @@ enum CLI {
             out(Config.defaultFileText()); return 0
         case "--gen-docs":
             out(Config.markdownDocs()); return 0
+        case "--mcp":
+            return MCPBridge.run()
         case "--help", "-h":
             out("""
             ArcLite — a small Arc-style browser configured by one text file.
@@ -53,6 +55,7 @@ enum CLI {
               --list-options      print every option with its description
               --default-config    print the commented default config
               --gen-docs          print docs/config.md
+              --mcp               MCP server that drives the running ArcLite (needs remote-control = true)
               --config PATH       use another config file
             Config: \(ConfigManager.configFile.path)
 

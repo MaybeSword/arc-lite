@@ -5,6 +5,8 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- Remote control (`remote-control`, off by default) and a built-in MCP server (`ArcLite --mcp`) so Claude Code, Codex and scripts can drive ArcLite.
+- Pages see ArcLite as the installed Safari version, so Gmail no longer says the browser is unsupported.
 - **Delete Folder and Tabs…** in the folder menu: deletes a folder with everything in it after asking; the tabs go to the archive.
 - Per-tab volume from 0 to 600% (⌥⌘↑, ⌥⌘↓, ⌥⌘0).
 - YouTube Shorts hiding (on by default), recommendation and comment hiding (off), Instagram Reels blocking and TikTok feed and scroll blocking (on).
