@@ -16,6 +16,10 @@ ArcLite can read Arc's sidebar file and recreate your Spaces and pinned tabs.
 
 History is off by default. When selected, ArcLite reads a temporary snapshot of the `History` database under `User Data/Default` or `User Data/Profile N` beside the sidebar file. Each linked profile's history goes to its first Space. Shared profiles are read once. ArcLite keeps the latest visit per Space and URL within your configured history limit. If an Arc profile is unavailable, the result reports the number of unreadable profiles. History import requires history recording to be enabled.
 
+## Bookmarks
+
+Arc keeps a Chromium bookmarks bar for each profile. With **Bookmarks** checked, its links (and "Other bookmarks") go into a **Bookmarks** folder at the end of the pinned section of the first Space that uses the profile, with their folders. A second import adds only new bookmarks.
+
 ## Sign-ins, passwords and addresses
 
 The import dialog has three more choices. They read each linked Arc profile's Chromium databases (`Cookies`, `Login Data`, `Login Data For Account`, `Web Data`) from private temporary copies. Arc's files are never written.

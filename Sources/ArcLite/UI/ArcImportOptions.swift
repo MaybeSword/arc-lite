@@ -5,6 +5,7 @@ struct ArcImportOptions {
     let favorites: Bool
     let today: Bool
     let history: Bool
+    let bookmarks: Bool
     let secrets: ArcSecrets.Options
 
     static func present(on window: NSWindow, historyAvailable: Bool, completion: @escaping (ArcImportOptions?) -> Void) {
@@ -27,6 +28,7 @@ struct ArcImportOptions {
         let today = check("Today tabs")
         let history = check(historyAvailable ? "Browsing history" : "Browsing history (unavailable)", enabled: false)
         history.isEnabled = historyAvailable
+        let bookmarks = check("Bookmarks (as a Bookmarks folder in each profile’s first Space)")
         let cookies = check("Stay signed in (sign-in cookies of sites you used, no trackers)")
         let passwords = check("Saved passwords")
         let addresses = check("Addresses for autofill (payment cards are not imported)")
@@ -36,6 +38,7 @@ struct ArcImportOptions {
             guard response == .alertFirstButtonReturn else { completion(nil); return }
             completion(Self(pinned: pinned.state == .on, favorites: favorites.state == .on,
                             today: today.state == .on, history: history.state == .on,
+                            bookmarks: bookmarks.state == .on,
                             secrets: .init(cookies: cookies.state == .on, passwords: passwords.state == .on,
                                            addresses: addresses.state == .on)))
         }

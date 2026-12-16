@@ -100,7 +100,7 @@ A `--config` run keeps its own tabs, cookies, history and Keychain entries next 
 What comes across:
 
 - **Spaces** with their names, colors and icons, each linked to the Arc profile it used.
-- **Pinned tabs, nested folders, Favorites and Today tabs.**
+- **Pinned tabs, nested folders, Favorites, Today tabs and bookmarks.**
 - **History** of each linked profile (optional).
 - **Sign-ins**: only cookies of sites you visited in the last 180 days. Tracker, ad, expired and embedded third-party cookies are left behind. Some sites still ask you to sign in again.
 - **Saved passwords**, into your macOS Keychain. Existing ArcLite entries are never replaced.

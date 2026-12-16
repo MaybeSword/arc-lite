@@ -1144,6 +1144,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         var secrets: ArcSecrets?
         var logins: (added: Int, skipped: Int)?
         var addresses: Int?
+        var bookmarks = 0
     }
 
     private func importArc() {
@@ -1157,7 +1158,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
             let limit = self.history.maxEntries
             DispatchQueue.global(qos: .userInitiated).async {
                 let result = Result {
-                    let spaces = try ArcImport.read(path, pinned: options.pinned, favorites: options.favorites)
+                    var spaces = try ArcImport.read(path, pinned: options.pinned, favorites: options.favorites)
+                    let bookmarks = options.bookmarks ? ArcBookmarks.add(to: &spaces, sidebar: path) : 0
                     let history = options.history ? ArcHistory.read(sidebar: path, spaces: spaces, limit: limit) : nil
                     let wanted = options.secrets
                     var secrets: ArcSecrets?
@@ -1176,7 +1178,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
                         }
                         secrets = read
                     }
-                    return (spaces, history, ArcImportExtras(secrets: secrets, logins: logins, addresses: addresses))
+                    return (spaces, history, ArcImportExtras(secrets: secrets, logins: logins, addresses: addresses,
+                                                             bookmarks: bookmarks))
                 }
                 DispatchQueue.main.async {
                     self.importingArc = false
@@ -1230,6 +1233,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
         applyTheme()
         var summary = "\(newSpaces.count) new Spaces, \(pins) pins, \(open) Today tabs"
+        if extras.bookmarks > 0 { summary += " (with \(extras.bookmarks) bookmarks)" }
         if let visits {
             let count = history.mergeImported(pages)
             summary += ", \(count) history pages"
