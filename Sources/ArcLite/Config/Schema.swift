@@ -74,7 +74,7 @@ enum Schema {
         "new-tab", "close-tab", "reopen-closed-tab", "reload", "hard-reload", "back", "forward",
         "focus-address", "command-bar", "toggle-sidebar", "next-tab", "previous-tab",
         "next-space", "previous-space", "goto-space:N", "goto-tab:N", "last-tab", "pin-tab", "reload-config", "open-config", "open-settings",
-        "zoom-in", "zoom-out", "zoom-reset", "copy-url", "import-arc", "find",
+        "zoom-in", "zoom-out", "zoom-reset", "copy-url", "import-arc", "fill-address", "find",
         "find-next", "find-previous", "print", "web-inspector", "view-source",
         "downloads", "new-window", "new-folder", "reopen-closed-window",
         "unbind",

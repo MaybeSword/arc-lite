@@ -331,6 +331,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 showNotice("Copied \(u.absoluteString)")
             }
         case "import-arc": importArc()
+        case "fill-address": MainActor.assumeIsolated { fillAddress() }
         case "find": commandBar.show(newTab: false, find: true)
         case "last-tab": if let t = sidebarOrder(activeSpace).last { select(t) }
         default:
@@ -359,7 +360,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
             .init(title: "Settings", subtitle: "Tab suspending and memory per Space", icon: "settings") { [weak self] in self?.showSettings() },
             .init(title: "Reload Config", subtitle: ConfigManager.configFile.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"), icon: "reload") { [weak self] in self?.perform("reload-config") },
             .init(title: "Open Config File", subtitle: "Edit in your text editor", icon: "document") { [weak self] in self?.perform("open-config") },
-            .init(title: "Import from Arc", subtitle: "Spaces, tabs, Favorites and history", icon: "download") { [weak self] in self?.perform("import-arc") },
+            .init(title: "Import from Arc", subtitle: "Spaces, tabs, history, sign-ins, passwords and addresses", icon: "download") { [weak self] in self?.perform("import-arc") },
+            .init(title: "Fill Address", subtitle: "Fill this page’s form from a saved address", icon: "document") { [weak self] in self?.perform("fill-address") },
             .init(title: "Toggle Sidebar", subtitle: "", icon: "sidebar-left") { [weak self] in self?.perform("toggle-sidebar") },
             .init(title: "Show Log", subtitle: Log.url.lastPathComponent, icon: "log") { NSWorkspace.shared.open(Log.url) },
             .init(title: "Search History", subtitle: "Pages you visited", icon: "clock") { [weak self] in
@@ -1131,6 +1133,12 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private var importingArc = false
 
+    struct ArcImportExtras {
+        var secrets: ArcSecrets?
+        var logins: (added: Int, skipped: Int)?
+        var addresses: Int?
+    }
+
     private func importArc() {
         guard !importingArc, let path = config.path("arc-import-path") else { return }
         guard !state.saveBlocked else { showNotice("Import unavailable until the session can be saved"); return }
@@ -1144,13 +1152,30 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 let result = Result {
                     let spaces = try ArcImport.read(path, pinned: options.pinned, favorites: options.favorites)
                     let history = options.history ? ArcHistory.read(sidebar: path, spaces: spaces, limit: limit) : nil
-                    return (spaces, history)
+                    let wanted = options.secrets
+                    var secrets: ArcSecrets?
+                    var logins: (added: Int, skipped: Int)?
+                    var addresses: Int?
+                    if wanted.cookies || wanted.passwords || wanted.addresses {
+                        let read = ArcSecrets.read(sidebar: path, profiles: Set(spaces.map { $0.profile ?? "default" }), options: wanted)
+                        // Keychain writes need no main thread; doing them here keeps the window responsive.
+                        if wanted.passwords, read.keyError == nil {
+                            logins = ArcSecrets.saveLogins(read.profiles.values.flatMap(\.logins),
+                                                           into: PasswordStore(config: ConfigManager.overridePath))
+                        }
+                        if wanted.addresses {
+                            addresses = try? AutofillStore(config: ConfigManager.overridePath)
+                                .merge(read.profiles.values.flatMap(\.addresses))
+                        }
+                        secrets = read
+                    }
+                    return (spaces, history, ArcImportExtras(secrets: secrets, logins: logins, addresses: addresses))
                 }
                 DispatchQueue.main.async {
                     self.importingArc = false
                     do {
-                        let (source, history) = try result.get()
-                        self.finishImport(source, today: options.today, visits: history)
+                        let (source, history, extras) = try result.get()
+                        self.finishImport(source, today: options.today, visits: history, extras: extras)
                     } catch {
                         self.showNotice("Arc import failed: \(error.localizedDescription)")
                     }
@@ -1159,7 +1184,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func finishImport(_ source: [ArcImport.ImportedSpace], today: Bool, visits: ArcHistory?) {
+    private func finishImport(_ source: [ArcImport.ImportedSpace], today: Bool, visits: ArcHistory?, extras: ArcImportExtras) {
         let imported = ArcImport.resolve(source, against: spaces)
         let newSpaces = ArcImport.newSpaces(imported, existing: Set(spaces.map(\.spec.name)))
         if !newSpaces.isEmpty {
@@ -1169,8 +1194,18 @@ final class BrowserController: NSObject, NSWindowDelegate {
         var pins = 0, open = 0
         var pages: [HistoryEntry] = []
         var seen = Set<String>()
+        var cookieStores = Set<ObjectIdentifier>()
+        var cookiesSet = 0
         for sp in imported {
             guard let target = spaces.first(where: { $0.spec.name == sp.spec.name }) else { continue }
+            // Each Space gets the sign-ins of the Arc profile it used; Spaces sharing a store get them once.
+            if let cookies = extras.secrets?.profiles[sp.profile ?? "default"]?.cookies, !cookies.isEmpty {
+                let store = dataStore(for: target)
+                if cookieStores.insert(ObjectIdentifier(store)).inserted {
+                    for c in cookies { store.httpCookieStore.setCookie(c) }
+                    cookiesSet += cookies.count
+                }
+            }
             if !sp.arcID.isEmpty { target.arcSpaceID = sp.arcID }
             let index = ArcImport.MergeIndex(root: target.root, today: target.today)
             pins += ArcImport.merge(sp.pinned, into: target.root, index: index)
@@ -1192,6 +1227,18 @@ final class BrowserController: NSObject, NSWindowDelegate {
             let count = history.mergeImported(pages)
             summary += ", \(count) history pages"
             if visits.failed > 0 { summary += " (\(visits.failed) profiles unreadable)" }
+        }
+        if let secrets = extras.secrets {
+            if let e = secrets.keyError { summary += ". Sign-ins and passwords skipped: \(e)" }
+            else {
+                let st = secrets.cookieStats
+                if st.kept + st.trackers + st.unused > 0 {
+                    summary += ", \(cookiesSet) sign-in cookies (\(st.trackers) tracker and \(st.unused) unused-site cookies left out)"
+                }
+                if let l = extras.logins { summary += ", \(l.added) passwords" }
+            }
+            if let a = extras.addresses { summary += ", \(a) addresses" }
+            Log.write("arc import: cookies kept=\(secrets.cookieStats.kept) trackers=\(secrets.cookieStats.trackers) unused=\(secrets.cookieStats.unused) expired=\(secrets.cookieStats.expired) partitioned=\(secrets.cookieStats.partitioned) unreadable=\(secrets.cookieStats.unreadable); logins added=\(extras.logins?.added ?? 0) skipped=\(extras.logins?.skipped ?? 0) undecryptable=\(secrets.loginFailures); addresses=\(extras.addresses ?? 0)")
         }
         if saveNow() { showNotice("Imported from Arc: \(summary)") }
         else { showNotice("Arc import could not be saved. New tabs may be lost at quit.") }

@@ -122,6 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         sub("Passwords", [
             { let i = item("Passwords for This Site…", #selector(sitePasswords)); i.target = self; return i }(),
             { let i = item("Import Passwords from CSV…", #selector(importPasswords)); i.target = self; return i }(),
+            .separator(),
+            act("Fill Address", "fill-address"),
         ])
         sub("View", [
             act("Toggle Sidebar", "toggle-sidebar"), act("Command Bar", "command-bar"), .separator(),
