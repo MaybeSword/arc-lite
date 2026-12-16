@@ -13,7 +13,8 @@ TARGET="$DEST/ArcLite.app"
 codesign --verify --deep --strict "$SRC"
 
 # Quit only the installed copy: ask politely (it saves the session on quit), then wait.
-running() { pgrep -f "^$TARGET/Contents/MacOS/ArcLite" >/dev/null 2>&1; }
+# Only the browser itself: "ArcLite --mcp" bridges run beside it for agents and keep running.
+running() { pgrep -f "^$TARGET/Contents/MacOS/ArcLite$" >/dev/null 2>&1; }
 if running; then
   echo "Quitting the running ArcLite…"
   osascript -e "tell application \"$TARGET\" to quit" >/dev/null 2>&1 || true

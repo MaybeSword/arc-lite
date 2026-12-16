@@ -5,7 +5,7 @@ import Foundation
 /// and element hiding (##). Rules it cannot express exactly are skipped, never guessed.
 enum FilterList {
     /// Bumped when the conversion changes, so cached compiled lists are rebuilt.
-    static let converterVersion = 3
+    static let converterVersion = 4
 
     struct Result {
         /// Block and hide rules, in list order.
@@ -37,7 +37,8 @@ enum FilterList {
             if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") { continue }
             if let hide = line.range(of: "##") {
                 let domains = String(line[..<hide.lowerBound]), sel = String(line[hide.upperBound...])
-                guard selectorIsSafe(sel) else { r.skipped += 1; continue }
+                // :has() is plain CSS in WebKit, but costly on every page: only for named sites.
+                guard selectorIsSafe(sel, allowHas: !domains.isEmpty && !domains.hasPrefix("~")) else { r.skipped += 1; continue }
                 if domains.isEmpty { generic.append(sel) } else { specific[domains, default: []].append(sel) }
                 continue
             }
@@ -107,9 +108,13 @@ enum FilterList {
     }
 
     /// Plain CSS only: no procedural pseudo-classes, no characters that could break out of the list.
-    static func selectorIsSafe(_ s: String) -> Bool {
+    /// WebKit drops a whole hiding rule (250 selectors) when one selector in it is invalid, so anything
+    /// that isn't CSS is left out here: uBlock scriptlets (+js), HTML filters (^) and procedural operators.
+    static func selectorIsSafe(_ s: String, allowHas: Bool = false) -> Bool {
         guard !s.isEmpty, s.count < 500, s.allSatisfy({ $0.isASCII && $0 != "{" && $0 != "}" && $0 != "\\" }) else { return false }
-        for bad in [":-abp-", ":has(", ":has-text(", ":contains(", ":xpath(", ":matches-css", ":upward(", ":remove(", ":style(", ":watch-attr(", ":min-text-length(", ":nth-ancestor(", ":matches-path(", ":others(", ":if(", ":if-not("] where s.contains(bad) {
+        if s.hasPrefix("+") || s.hasPrefix("^") { return false }
+        if !allowHas && s.contains(":has(") { return false }
+        for bad in [":-abp-", ":matches-attr(", ":matches-prop(", ":spath(", ":matches-media(", ":has-text(", ":contains(", ":xpath(", ":matches-css", ":upward(", ":remove(", ":style(", ":watch-attr(", ":min-text-length(", ":nth-ancestor(", ":matches-path(", ":others(", ":if(", ":if-not("] where s.contains(bad) {
             return false
         }
         // Unbalanced brackets or quotes would make WebKit reject the whole list.

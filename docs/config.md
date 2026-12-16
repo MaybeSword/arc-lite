@@ -158,6 +158,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `youtube-block-ads` | bool | `true` | Block YouTube video ads (removed from the player data; any that still start are muted and skipped) and hide feed ads. Applies to tabs opened after the change. |
 | `youtube-hide-shorts` | bool | `true` | Hide YouTube Shorts shelves, tabs and links; a Shorts link opens as a normal video. |
 | `youtube-hide-recommendations` | bool | `false` | Hide YouTube's home feed, related videos and end-screen suggestions. Also in the command bar. |
 | `youtube-hide-comments` | bool | `false` | Hide comments under YouTube videos. |

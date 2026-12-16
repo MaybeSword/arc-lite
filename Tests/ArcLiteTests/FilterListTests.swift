@@ -67,6 +67,9 @@ final class FilterListTests: XCTestCase {
         a.test,~b.test##.mixed
         ##.sponsored:-abp-has(.x)
         ##div:has(> .ad)
+        video.test##div:has(> .feed-ad)
+        video.test##+js(set, adsOn, false)
+        video.test##^script:has-text(ads)
         news.test#@#.ad-banner
         #@#.sponsored
         example.test#?#.procedural
@@ -75,7 +78,10 @@ final class FilterListTests: XCTestCase {
         let all = hides.map { action($0)["selector"] as! String }
         XCTAssertTrue(all.contains("#top-ad"))
         XCTAssertFalse(all.joined().contains("sponsored"), "a generic exception removes the selector")
-        XCTAssertFalse(all.joined().contains(":has"), "procedural selectors are skipped")
+        XCTAssertFalse(all.contains("div:has(> .ad)"), "generic :has() is too costly on every page")
+        XCTAssertTrue(all.contains("div:has(> .feed-ad)"), "site-specific :has() is plain CSS in WebKit")
+        XCTAssertFalse(all.joined().contains("+js"), "uBlock scriptlets are not CSS")
+        XCTAssertFalse(all.joined().contains("has-text"), "procedural selectors are skipped")
         let banner = hides.first { (action($0)["selector"] as! String).contains(".ad-banner") }!
         XCTAssertEqual(trigger(banner)["unless-domain"] as? [String], ["*news.test"], "kept off the domain that allows it")
         let promo = hides.first { action($0)["selector"] as? String == ".promo" }!
@@ -83,7 +89,7 @@ final class FilterListTests: XCTestCase {
         let deal = hides.first { action($0)["selector"] as? String == ".deal" }!
         XCTAssertEqual(trigger(deal)["unless-domain"] as? [String], ["*shop.test"])
         XCTAssertNil(hides.first { action($0)["selector"] as? String == ".mixed" })
-        XCTAssertGreaterThanOrEqual(r.skipped, 3)
+        XCTAssertGreaterThanOrEqual(r.skipped, 5)
     }
 
     func testSelectorSafety() {
@@ -91,6 +97,9 @@ final class FilterListTests: XCTestCase {
         XCTAssertFalse(FilterList.selectorIsSafe("div[id=\"x\"")) // unbalanced
         XCTAssertFalse(FilterList.selectorIsSafe("a { color: red }"))
         XCTAssertFalse(FilterList.selectorIsSafe(".adé"))
+        XCTAssertFalse(FilterList.selectorIsSafe("+js(acs, admiral)"))
+        XCTAssertFalse(FilterList.selectorIsSafe("div:has(.ad)"))
+        XCTAssertTrue(FilterList.selectorIsSafe("div:has(.ad)", allowHas: true))
     }
 
     func testChunksEndWithExceptionsAndAllowList() throws {

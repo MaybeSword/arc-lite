@@ -71,6 +71,7 @@ Built-in replacements for extensions like Unhook, plus limits on short-video fee
 
 | Setting | Default | What it does |
 |---|---|---|
+| `youtube-block-ads` | on | Blocks video ads (taken out of the player data; any that still start are muted and skipped) and hides feed ads. Applies to tabs opened after the change |
 | `youtube-hide-shorts` | on | Hides Shorts shelves, tabs and links. A Shorts link opens as a normal video |
 | `youtube-hide-recommendations` | off | Hides the home feed, related videos and end-screen suggestions |
 | `youtube-hide-comments` | off | Hides comments |
@@ -89,7 +90,7 @@ Claude Code, Codex and scripts can drive ArcLite when `remote-control = true`. S
 
 ## Blocking and site styles
 
-- Ad and tracker blocking is on by default (`content-blocking`), using EasyList and EasyPrivacy, refreshed every few days. `content-blocker-allow = example.com` turns it off for one site.
+- Ad and tracker blocking is on by default (`content-blocking`), using EasyList and EasyPrivacy, refreshed every few days. `content-blocker-allow = example.com` turns it off for one site. It blocks ad networks and hides ad slots; it can't run uBlock Origin's scripts (`+js(...)` lines are skipped), so ads a site serves from its own servers can get through. YouTube has its own handling (`youtube-block-ads`).
 - Per-site CSS is ArcLite's take on Arc's Boosts. See [user-css.md](user-css.md).
 
 ## Memory and tab lifecycle

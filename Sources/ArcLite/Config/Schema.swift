@@ -289,6 +289,9 @@ enum Schema {
                   category: "Privacy"),
 
         // Sites
+        OptionDef(key: "youtube-block-ads", kind: .bool, defaults: ["true"],
+                  description: "Block YouTube video ads (removed from the player data; any that still start are muted and skipped) and hide feed ads. Applies to tabs opened after the change.",
+                  category: "Sites"),
         OptionDef(key: "youtube-hide-shorts", kind: .bool, defaults: ["true"],
                   description: "Hide YouTube Shorts shelves, tabs and links; a Shorts link opens as a normal video.",
                   category: "Sites"),

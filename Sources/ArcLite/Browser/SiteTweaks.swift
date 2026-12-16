@@ -7,6 +7,7 @@ import WebKit
 
 /// The switches, read from the config. Pure, so the URL rules are unit tested.
 struct SiteTweaks: Equatable, Codable {
+    var youtubeAds = true
     var youtubeShorts = true
     var youtubeRecommendations = false
     var youtubeComments = false
@@ -16,6 +17,7 @@ struct SiteTweaks: Equatable, Codable {
     init() {}
 
     init(config c: Config) {
+        youtubeAds = c.bool("youtube-block-ads")
         youtubeShorts = c.bool("youtube-hide-shorts")
         youtubeRecommendations = c.bool("youtube-hide-recommendations")
         youtubeComments = c.bool("youtube-hide-comments")
@@ -65,6 +67,56 @@ struct SiteTweaks: Equatable, Codable {
         return min(maxVolume, max(0, n))
     }
 
+    // MARK: YouTube ads
+
+    /// Runs in the page's own world on YouTube (every frame, so embeds too), before YouTube's scripts:
+    /// removes the ad schedule from the player data, the same keys uBlock Origin prunes, and skips any
+    /// ad that still starts (muted, sped up, then the skip button). Installed only while youtube-block-ads is on.
+    static let youtubeAdsScript = #"""
+    (() => {
+    const h = location.hostname.toLowerCase();
+    const on = d => h === d || h.endsWith("." + d);
+    if (!(on("youtube.com") || on("youtube-nocookie.com")) || window.__arcliteYTAds) return;
+    Object.defineProperty(window, "__arcliteYTAds", { value: true });
+    const KEYS = ["adPlacements", "adSlots", "playerAds"];
+    const prune = o => {
+        if (!o || typeof o !== "object") return o;
+        for (const k of KEYS) if (k in o) delete o[k];
+        if (o.playerResponse && typeof o.playerResponse === "object") prune(o.playerResponse);
+        return o;
+    };
+    const parse = JSON.parse;
+    JSON.parse = function () { return prune(parse.apply(this, arguments)); };
+    const json = Response.prototype.json;
+    Response.prototype.json = function () { return json.apply(this, arguments).then(prune); };
+    for (const name of ["ytInitialPlayerResponse", "playerResponse"]) {
+        let v;
+        try {
+            Object.defineProperty(window, name, { configurable: true, get: () => v, set: x => { v = prune(x); } });
+        } catch {}
+    }
+    // Whatever gets through: mute it, run it to the end, press skip.
+    let saved = null;
+    setInterval(() => {
+        const p = document.querySelector(".html5-video-player");
+        const v = p && p.querySelector("video");
+        if (!v) return;
+        if (p.classList.contains("ad-showing") || p.classList.contains("ad-interrupting")) {
+            if (!saved) saved = { muted: v.muted, rate: v.playbackRate };
+            v.muted = true;
+            try { v.playbackRate = 16; } catch {}
+            if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) v.currentTime = v.duration;
+            const skip = document.querySelector(".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button");
+            if (skip) skip.click();
+        } else if (saved) {
+            v.muted = saved.muted;
+            v.playbackRate = saved.rate === 16 ? 1 : saved.rate;
+            saved = null;
+        }
+    }, 250);
+    })();
+    """#
+
     // MARK: Page script
 
     /// Runs in its own content world on every page, so pages can't see or undo it. `S` is the
@@ -80,6 +132,13 @@ struct SiteTweaks: Equatable, Codable {
     // Hiding
     const css = () => {
         const s = T.s; let c = "";
+        if (YT && s.youtubeAds) c += `
+            ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-display-ad-renderer, ytd-promoted-sparkles-web-renderer,
+            ytd-promoted-video-renderer, ytd-companion-slot-renderer, ytd-action-companion-ad-renderer, ytd-banner-promo-renderer,
+            ytd-statement-banner-renderer, ytd-player-legacy-desktop-watch-ads-renderer, #player-ads, #masthead-ad,
+            ytd-rich-item-renderer:has(ytd-ad-slot-renderer), ytd-rich-section-renderer:has(ytd-ad-slot-renderer),
+            ytd-merch-shelf-renderer, .ytp-ad-overlay-container, .ytp-ad-overlay-slot, .ytd-mealbar-promo-renderer,
+            ytm-promoted-sparkles-web-renderer, ad-slot-renderer, ytm-companion-ad-renderer { display: none !important; }`;
         if (YT && s.youtubeShorts) c += `
             ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], ytd-reel-video-renderer,
             ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, grid-shelf-view-model:has(ytm-shorts-lockup-view-model),
@@ -219,6 +278,10 @@ extension BrowserController {
         let source = "const S = \(json);\n" + SiteTweaks.script
         cfg.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
                                                              forMainFrameOnly: true, in: .defaultClient))
+        if siteTweaks.youtubeAds {
+            cfg.userContentController.addUserScript(WKUserScript(source: SiteTweaks.youtubeAdsScript, injectionTime: .atDocumentStart,
+                                                                 forMainFrameOnly: false, in: .page))
+        }
     }
 
     /// Sends changed switches to every open page.
@@ -274,6 +337,8 @@ extension BrowserController {
             }
         }
         return [
+            toggle(t.youtubeAds ? "YouTube: Allow Ads" : "YouTube: Block Ads", "youtube-block-ads", t.youtubeAds,
+                   "Video ads and feed ads; takes effect on newly opened tabs"),
             toggle(t.youtubeRecommendations ? "YouTube: Show Recommendations" : "YouTube: Hide Recommendations",
                    "youtube-hide-recommendations", t.youtubeRecommendations, "Home feed, related videos and end screens"),
             toggle(t.youtubeShorts ? "YouTube: Show Shorts" : "YouTube: Hide Shorts", "youtube-hide-shorts", t.youtubeShorts,

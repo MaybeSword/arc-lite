@@ -5,6 +5,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- YouTube ad blocking (`youtube-block-ads`, on by default): video ads removed from the player data, any that still start muted and skipped, feed and sidebar ads hidden.
 - Remote control: real mouse and keyboard input, embedded frames, page dialogs (`arclite_dialog`), uploads from one folder (`arclite_upload`), Space limits (`remote-control-space`), a site blocklist (`remote-control-block`), an orange outline while an agent works, and View ▸ Stop Remote Control.
 - Remote control (`remote-control`, off by default) and a built-in MCP server (`ArcLite --mcp`) so Claude Code, Codex and scripts can drive ArcLite.
 - Pages see ArcLite as the installed Safari version, so Gmail no longer says the browser is unsupported.
@@ -17,6 +18,10 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 - **Passwords → Fill Address** fills a form's empty name, contact and address fields from a saved address.
 - Arc migration: Favorites, history, Keychain logins, downloads list, tab renaming, closed-tab restore after restart.
 - Documentation for users and forks: usage guide, Arc comparison, security policy, forking guide.
+
+### Fixed
+- Ad blocking: uBlock Origin scriptlet lines (`##+js(...)`) in the filter lists were read as CSS, which made WebKit drop the whole group of up to 250 hiding rules they were in. They are now skipped, and site-specific `:has()` hiding rules (such as EasyList's YouTube feed-ad rules) are kept.
+- `scripts/install.sh` no longer mistakes the `ArcLite --mcp` agent bridges for the browser and refuses to install.
 
 ### Fixed
 - The plain-HTTP exception now covers web pages only; ArcLite's own requests must use HTTPS.
