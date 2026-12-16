@@ -54,6 +54,8 @@ final class Tab {
     let id = UUID()
     var url: URL?
     var title: String
+    /// A name the user gave the tab (Rename…). nil or empty shows the page title.
+    var customTitle: String?
     var pinned: Bool
     /// Where a pinned tab returns when it is closed (Arc behavior).
     var pinnedURL: URL?
@@ -84,6 +86,7 @@ final class Tab {
     }
 
     var displayTitle: String {
+        if let c = customTitle, !c.isEmpty { return c }
         if !title.isEmpty { return title }
         return url?.host ?? url?.absoluteString ?? "New Tab"
     }
@@ -95,6 +98,8 @@ final class Space {
     let root = Folder(name: "")
     var today: [Tab] = []
     var activeTabID: UUID?
+    /// Split views: tabs shown side by side (SplitView.swift).
+    var splits: [SplitGroup] = []
     /// Identity of this Space's website data store. Kept in state.json, so renaming the Space keeps
     /// its logins and cookies.
     var storeID: UUID
@@ -109,7 +114,17 @@ final class Space {
 
 /// What is saved between launches (~/Library/Application Support/ArcLite/state.json).
 struct SavedState: Codable {
-    struct SavedTab: Codable, Equatable { var url: String; var title: String; var pinnedURL: String?; var lastActive: Date?; var folder: String? }
+    struct SavedTab: Codable, Equatable {
+        var url: String; var title: String; var pinnedURL: String?; var lastActive: Date?; var folder: String?
+        /// Name given with Rename… (absent in older files).
+        var customTitle: String? = nil
+    }
+    /// A split view: indices into the Space's tabs (pinned, then Today, as activeIndex) and the
+    /// width share of each pane.
+    struct SavedSplit: Codable, Equatable {
+        var tabs: [Int]
+        var fractions: [Double]?
+    }
     /// `pinned` is flat with "Outer / Inner" folder names, so older builds can still read the file;
     /// `pinnedTree` keeps the real folder tree, empty and collapsed folders included.
     struct SavedSpace: Codable {
@@ -117,9 +132,12 @@ struct SavedState: Codable {
         var today: [SavedTab]
         var activeIndex: Int?
         var pinnedTree: [SavedNode]? = nil
+        /// Split views (absent in older files).
+        var splits: [SavedSplit]? = nil
 
-        init(pinned: [SavedTab], today: [SavedTab], activeIndex: Int?, pinnedTree: [SavedNode]? = nil) {
+        init(pinned: [SavedTab], today: [SavedTab], activeIndex: Int?, pinnedTree: [SavedNode]? = nil, splits: [SavedSplit]? = nil) {
             self.pinned = pinned; self.today = today; self.activeIndex = activeIndex; self.pinnedTree = pinnedTree
+            self.splits = splits
         }
 
         init(from decoder: Decoder) throws {
@@ -128,6 +146,8 @@ struct SavedState: Codable {
             today = try c.decodeIfPresent([SavedTab].self, forKey: .today) ?? []
             activeIndex = try c.decodeIfPresent(Int.self, forKey: .activeIndex)
             pinnedTree = try c.decodeIfPresent([SavedNode].self, forKey: .pinnedTree)
+            // A damaged splits entry loses the splits, never the tabs.
+            splits = (try? c.decodeIfPresent([SavedSplit].self, forKey: .splits)) ?? nil
         }
 
         /// The tree, if it is whole: every node is a tab or a folder, and it holds as many tabs as
