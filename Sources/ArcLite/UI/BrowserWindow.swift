@@ -9,6 +9,16 @@ final class RootView: NSView {
 /// One browser window. Windows share the Spaces and their tabs; each shows one Space and remembers
 /// its own selected tab per Space. A page can be on screen in one window at a time: another window
 /// selecting the same tab shows a placeholder with a button to bring it over.
+/// A window that doesn't beep for keys nobody handled. A web page hands back every key it didn't use
+/// (arrows at the end of a page, letters with no text field focused) and AppKit beeps for each one;
+/// Safari stays quiet, and so does this. Menus and shortcuts are unaffected.
+final class QuietWindow: NSWindow {
+    override func noResponder(for eventSelector: Selector) {
+        if eventSelector == #selector(NSResponder.keyDown(with:)) { return }
+        super.noResponder(for: eventSelector)
+    }
+}
+
 final class BrowserWindow: NSObject {
     unowned let browser: BrowserController
     let window: NSWindow
@@ -28,7 +38,7 @@ final class BrowserWindow: NSObject {
 
     init(browser: BrowserController, autosave: Bool) {
         self.browser = browser
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+        window = QuietWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         super.init()

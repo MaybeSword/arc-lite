@@ -21,6 +21,8 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 - Documentation for users and forks: usage guide, Arc comparison, security policy, forking guide.
 
 ### Fixed
+- Site location requests: ArcLite now asks macOS for Location Services access when a site you allowed needs it, and says how to turn it on in System Settings when it's off, instead of failing silently.
+- No more system beep when pressing keys a page doesn't use (arrows at the end of a page, letters with no text field focused).
 - Ad blocking: uBlock Origin scriptlet lines (`##+js(...)`) in the filter lists were read as CSS, which made WebKit drop the whole group of up to 250 hiding rules they were in. They are now skipped, and site-specific `:has()` hiding rules (such as EasyList's YouTube feed-ad rules) are kept.
 - `scripts/install.sh` no longer mistakes the `ArcLite --mcp` agent bridges for the browser and refuses to install.
 

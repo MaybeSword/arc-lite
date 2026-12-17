@@ -262,7 +262,14 @@ extension BrowserController {
     func webView(_ webView: WKWebView, requestGeolocationFor origin: WKSecurityOrigin, frame: WKFrameInfo,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         guard frame.isMainFrame else { decisionHandler(.deny); return }
-        askPermission([.geolocation], origin: origin, in: webView) { decisionHandler($0 ? .grant : .deny) }
+        askPermission([.geolocation], origin: origin, in: webView) { [weak self, weak webView] allowed in
+            guard allowed, let self else { decisionHandler(.deny); return }
+            // The site is allowed; macOS must also allow ArcLite, or the request fails without a word.
+            self.locationAccess.ensure { ok in
+                decisionHandler(ok ? .grant : .deny)
+                if !ok { self.locationAccess.explain(in: webView?.window) }
+            }
+        }
     }
 
     /// WebKit's own Notification permission request (the shim in WebNotifications normally answers first).

@@ -50,6 +50,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     let history = HistoryStore(file: SavedState.directory.appendingPathComponent("history.json"))
     let archive = ArchiveStore(file: SavedState.directory.appendingPathComponent("archive.json"))
     private let contentBlocker = ContentBlocker(directory: SavedState.directory)
+    let locationAccess = LocationAccess()
     /// Site permissions, per-host zoom, find and web notifications (PageTools.swift).
     let pageTools = PageToolsState(directory: SavedState.directory)
 
@@ -1385,7 +1386,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         if config.bool("popup-windows"), windowFeatures.width != nil || windowFeatures.height != nil {
             let size = NavigationPolicy.popupSize(width: windowFeatures.width?.doubleValue,
                 height: windowFeatures.height?.doubleValue, screen: webView.window?.screen?.visibleFrame.size)
-            let panel = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+            let panel = QuietWindow(contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false
             panel.delegate = self
