@@ -60,6 +60,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `new-tab-url` | string | *(unset)* | Page a new tab opens. Empty opens the command bar instead (Arc style). |
 | `restore-session` | bool | `true` | Restore Today tabs from the last session. |
 | `search-engine` | [keyword,]url-template with {query} | `https://www.google.com/search?q={query}`<br>`ddg,https://duckduckgo.com/?q={query}`<br>`gh,https://github.com/search?q={query}`<br>`yt,https://www.youtube.com/results?search_query={query}` | Search engines. The first one without a keyword is the default; "ddg rust" uses the ddg keyword. *Repeatable.* |
+| `search-site-names` | bool | `true` | Type a site's name first to search it: "youtube lofi", "amazon usb c cable", "maps coffee". The name alone opens the site. Names: youtube, google, images, maps, gmail, gdrive, translate, duckduckgo, github, wikipedia, amazon, ebay, reddit, twitter, spotify, netflix, linkedin, indeed, stackoverflow, npm, mdn, claude, chatgpt, perplexity. search-engine keywords add more and take precedence. |
 | `arc-import-path` | path | `~/Library/Application Support/Arc/StorableSidebar.json` | Arc sidebar file read by the import-arc command (Spaces and pinned tabs). |
 | `log-file` | path | `~/Library/Logs/ArcLite/arclite.log` | Where config problems and other notices are logged. Relative paths are relative to the config folder. |
 | `notice-duration` | duration (e.g. 90s, 15m, 1h) | `6s` | How long the small notice at the bottom of the window stays. |

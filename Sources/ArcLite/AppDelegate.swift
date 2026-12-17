@@ -23,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         for u in CLI.urlsToOpen() + pendingURLs { browser.openTab(url: u) }
         pendingURLs = []
         installMeasurementSignals()
+        if let text = CLI.commandBarText {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { browser.current.commandBar.debugType(text) }
+        }
         if WelcomeWindow.shouldShow {
             let welcome = WelcomeWindow(browser: browser)
             self.welcome = welcome

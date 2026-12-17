@@ -3,6 +3,8 @@ import Foundation
 enum CLI {
     /// --open-urls-file PATH (hidden, for measurements): one URL per line, opened at launch.
     static var openURLsFile: URL?
+    /// --type-in-command-bar TEXT (hidden, for UI checks): typed into the command bar after launch.
+    static var commandBarText: String?
 
     static func urlsToOpen() -> [URL] {
         guard let f = openURLsFile, let text = try? String(contentsOf: f, encoding: .utf8) else { return [] }

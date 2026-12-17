@@ -441,8 +441,14 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     /// Turns typed text into a URL, or a search URL. Returns (url, isSearch).
     func resolveInput(_ text: String) -> (URL?, Bool) {
-        let r = InputResolver.resolve(text, engines: config.all("search-engine"))
+        let r = InputResolver.resolve(text, engines: config.all("search-engine"), siteNames: config.bool("search-site-names"))
         return (r.url, r.isSearch)
+    }
+
+    /// The site typed text will search or open by name ("YouTube" for "youtube lofi"), for the command bar.
+    func searchSite(_ text: String) -> (title: String, query: String)? {
+        InputResolver.siteSearch(text, engines: config.all("search-engine"), siteNames: config.bool("search-site-names"))
+            .map { ($0.title, $0.query) }
     }
 
     func navigate(_ text: String, newTab: Bool) {

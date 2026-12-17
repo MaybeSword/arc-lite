@@ -11,6 +11,23 @@ final class InputResolverTests: XCTestCase {
         return r.isSearch ? r.url?.absoluteString : nil
     }
 
+    func testSiteNames() {
+        XCTAssertEqual(search("youtube lofi beats"), "https://www.youtube.com/results?search_query=lofi%20beats")
+        XCTAssertEqual(search("YouTube  cats"), "https://www.youtube.com/results?search_query=cats")
+        XCTAssertEqual(search("amazon usb c cable"), "https://www.amazon.com/s?k=usb%20c%20cable")
+        XCTAssertEqual(search("maps coffee near me"), "https://www.google.com/maps/search/coffee%20near%20me")
+        XCTAssertEqual(url("youtube"), "https://www.youtube.com/", "the name alone opens the site")
+        XCTAssertEqual(url("Reddit "), "https://www.reddit.com/")
+        XCTAssertEqual(search("youtubers to watch"), "https://www.google.com/search?q=youtubers%20to%20watch", "only a whole first word counts")
+        XCTAssertEqual(search("how to youtube"), "https://www.google.com/search?q=how%20to%20youtube")
+        XCTAssertEqual(url("youtube.com"), "https://youtube.com", "a domain stays a domain")
+        // User keywords win; site names can be turned off.
+        XCTAssertEqual(search("youtube x", ["youtube,https://invidious.test/search?q={query}"]), "https://invidious.test/search?q=x")
+        XCTAssertNil(InputResolver.siteSearch("amazon x", siteNames: false))
+        XCTAssertEqual(InputResolver.resolve("amazon x", siteNames: false).url?.absoluteString, "https://www.google.com/search?q=amazon%20x")
+        XCTAssertEqual(InputResolver.siteSearch("wiki swift")?.title, "Wikipedia")
+    }
+
     func testURLs() {
         XCTAssertEqual(url("https://example.com/a?b=1"), "https://example.com/a?b=1")
         XCTAssertEqual(url("example.com"), "https://example.com")
@@ -54,7 +71,7 @@ final class InputResolverTests: XCTestCase {
         XCTAssertEqual(search("swift", engines), "https://duckduckgo.com/?q=swift")
         XCTAssertEqual(search("gh  arc lite", engines), "https://github.com/search?q=arc%20lite")
         XCTAssertEqual(search("GH x", engines), "https://github.com/search?q=x")
-        // A keyword alone (no query) is a normal search.
-        XCTAssertEqual(search("gh", engines), "https://duckduckgo.com/?q=gh")
+        // A keyword alone opens its site.
+        XCTAssertEqual(url("gh", engines), "https://github.com/")
     }
 }

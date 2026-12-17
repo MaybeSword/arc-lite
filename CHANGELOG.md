@@ -5,6 +5,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- Search a site by typing its name first: "youtube lofi", "amazon usb c cable", "maps coffee", "reddit …", "wiki …" and more (`search-site-names`). The command bar shows which site it will search; the name alone opens the site.
 - Closing a tab now shows the tab you used before it instead of its sidebar neighbor (often the last pinned tab). `close-tab-selects = below` or `above` brings back neighbor selection.
 - YouTube ad blocking (`youtube-block-ads`, on by default): video ads removed from the player data, any that still start muted and skipped, feed and sidebar ads hidden.
 - Remote control: real mouse and keyboard input, embedded frames, page dialogs (`arclite_dialog`), uploads from one folder (`arclite_upload`), Space limits (`remote-control-space`), a site blocklist (`remote-control-block`), an orange outline while an agent works, and View ▸ Stop Remote Control.
@@ -21,6 +22,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 - Documentation for users and forks: usage guide, Arc comparison, security policy, forking guide.
 
 ### Fixed
+- The command bar no longer goes blank when its result list grows while you type (with Liquid Glass the field and rows were laid out for the old, shorter size and ended up hidden).
 - Site location requests: ArcLite now asks macOS for Location Services access when a site you allowed needs it, and says how to turn it on in System Settings when it's off, instead of failing silently.
 - No more system beep when pressing keys a page doesn't use (arrows at the end of a page, letters with no text field focused).
 - Ad blocking: uBlock Origin scriptlet lines (`##+js(...)`) in the filter lists were read as CSS, which made WebKit drop the whole group of up to 250 hiding rules they were in. They are now skipped, and site-specific `:has()` hiding rules (such as EasyList's YouTube feed-ad rules) are kept.

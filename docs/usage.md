@@ -33,6 +33,9 @@ A Space is a set of tabs with its own color, icon and, by default, its own cooki
 
 ⌘K (or ⌘T for a new tab) opens the command bar. Type to search open tabs in every Space, your history, archived tabs, commands and the web. Start with `history:` or `archive:` to search only those. Search engine keywords are set with `search-engine` keys.
 
+
+Type a site's name before your search to search that site: `youtube lofi`, `amazon usb c cable`, `maps coffee`, `wiki swift`, `gmail invoice`. The row under the text says where it goes ("Search YouTube for “lofi”"). The name alone opens the site. The names are listed under `search-site-names` in [config.md](config.md); `search-engine = keyword,url-template` adds your own.
+
 ## Peek and windows
 
 - **Peek**: a link from a pinned tab to another site, or any shift-click, opens in a floating card. Escape closes it; the expand button keeps it as a tab. Set `peek = shift-click` or `peek = off` to change this.

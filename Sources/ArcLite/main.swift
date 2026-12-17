@@ -16,6 +16,11 @@ if let i = args.firstIndex(of: "--open-urls-file"), i + 1 < args.count {
     CLI.openURLsFile = ConfigValue.expandPath(args[i + 1])
     args.removeSubrange(i...(i + 1))
 }
+// Hidden debug flag: types this into the command bar after launch (UI checks without a keyboard).
+if let i = args.firstIndex(of: "--type-in-command-bar"), i + 1 < args.count {
+    CLI.commandBarText = args[i + 1]
+    args.removeSubrange(i...(i + 1))
+}
 if let code = CLI.run(args) { exit(code) }
 
 let app = NSApplication.shared

@@ -80,7 +80,11 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         let h = max(fieldHeight, min(fieldHeight + rowsH, bounds.height - top - 16))
         panel.frame = NSRect(x: ((bounds.width - w) / 2).rounded(), y: (bounds.height - top - h).rounded(), width: w, height: h)
         surface.frame = panel.bounds
-        let c = surface.content.bounds
+        // Lay out for the panel's new size. The glass view resizes its content view later (by
+        // constraints), so reading content.bounds here gives the old size: when the bar grew with more
+        // results, the field and rows were placed for the short bar and ended up hidden.
+        let c = NSRect(origin: .zero, size: panel.bounds.size)
+        if surface.content.frame.size != c.size { surface.content.setFrameSize(c.size) }
         let iconSize = (style.font.pointSize * 1.6).rounded()
         let pad = (fieldHeight - iconSize) / 2
         searchIcon.frame = NSRect(x: pad, y: c.height - fieldHeight / 2 - iconSize / 2, width: iconSize, height: iconSize)
@@ -129,6 +133,24 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             style.animate { [self] in
                 panel.animator().alphaValue = 1
                 panel.layer?.transform = CATransform3DIdentity
+            }
+        }
+    }
+
+    /// Opens the bar and types `text` a character at a time, like a person (--type-in-command-bar).
+    func debugType(_ text: String) {
+        show(newTab: true)
+        if text.hasSuffix("\n") {
+            // A trailing newline presses Enter after typing.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08 * Double(text.count + 3)) { [self] in
+                if items.indices.contains(selected) { let it = items[selected]; hide(); it.run() }
+            }
+        }
+        let text = text.trimmingCharacters(in: .newlines)
+        for (i, _) in text.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08 * Double(i + 1)) { [self] in
+                field.stringValue = String(text.prefix(i + 1))
+                refresh()
             }
         }
     }
@@ -238,8 +260,14 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         out += exact
         if !q.isEmpty {
             let (url, isSearch) = browser.resolveInput(q)
-            out.append(Item(title: isSearch ? "Search for “\(q)”" : "Open \(url?.absoluteString ?? q)",
-                            subtitle: isSearch ? (url?.host ?? "") : "", icon: isSearch ? "search" : "globe") { [weak browser] in
+            let site = browser.searchSite(q)
+            let title: String
+            if let site, isSearch, !site.query.isEmpty { title = "Search \(site.title) for “\(site.query)”" }
+            else if let site, !isSearch, site.query.isEmpty, url?.isFileURL == false { title = "Open \(site.title)" }
+            else { title = isSearch ? "Search for “\(q)”" : "Open \(url?.absoluteString ?? q)" }
+            out.append(Item(title: title,
+                            subtitle: isSearch ? (url?.host ?? "") : (site != nil ? (url?.host ?? "") : ""),
+                            icon: isSearch ? "search" : "globe") { [weak browser] in
                 browser?.navigate(q, newTab: newTab || Self.commandHeld)
             })
         }
@@ -361,3 +389,4 @@ private final class CommandRow: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override func mouseDown(with event: NSEvent) { run() }
 }
+
