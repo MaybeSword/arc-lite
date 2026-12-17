@@ -5,6 +5,8 @@ enum CLI {
     static var openURLsFile: URL?
     /// --type-in-command-bar TEXT (hidden, for UI checks): typed into the command bar after launch.
     static var commandBarText: String?
+    /// --open-external URL (hidden, for UI checks): opened after launch as if another app sent it.
+    static var externalURL: URL?
 
     static func urlsToOpen() -> [URL] {
         guard let f = openURLsFile, let text = try? String(contentsOf: f, encoding: .utf8) else { return [] }

@@ -83,6 +83,27 @@ Built-in replacements for extensions like Unhook, plus limits on short-video fee
 
 The Instagram and TikTok limits are deliberately not one-click toggles: change them in the config file.
 
+## Everyday shortcuts
+
+| Shortcut | What it does |
+|---|---|
+| ⌥⌘\ | Split view with the tab you used before this one; again to end it. Right-click a tab ▸ Open in Split View picks another |
+| ⇧⌘M | Mute or unmute the tab. Tabs playing sound show a speaker you can click |
+| ⇧⌘P | Picture in picture for the video on the page |
+| ⌥⌘R | Reader mode; Esc closes it |
+| ⇧⌥⌘C | Copy the link as Markdown: `[Title](url)` |
+| ⇧⌘D | Duplicate the tab |
+
+Also in the command bar: Close Other Tabs, Translate Page.
+
+**Links from other apps** open in a small Little Arc window instead of a new tab. ⌘O (or **Open in ArcLite**) keeps the page as a tab; closing the window throws it away. `external-links = tab` goes back to new tabs.
+
+**Clean links**: tracking parameters (`utm_*`, `fbclid`, `gclid`, YouTube and Spotify `si`, and others) come off links before they load and off copied URLs. `clean-links = false` turns it off.
+
+**Sleeping tabs** (unloaded or frozen to save memory) fade their icon in the sidebar.
+
+**iCloud sync**: run **Sync with iCloud Drive** from the command bar. Your config moves to iCloud Drive ▸ ArcLite (the local file includes it, and anything you add below that line stays on this Mac), and pinned tabs sync between Macs: changes go up when you make them and come down at launch or when ArcLite comes to the front. Run it on each Mac.
+
 ## Volume
 
 Each tab has its own volume, like the Volume Master extension: **⌥⌘↑** and **⌥⌘↓** (also in View and the command bar), **⌥⌘0** to reset. It goes from 0 to 600%. Above 100%, WebKit needs one click in the page first; the notice tells you when. A few players that stream from another site can't go above 100%. The volume lasts until the tab closes.

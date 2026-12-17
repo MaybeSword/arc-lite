@@ -5,6 +5,17 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- Little Arc: links from other apps open in a small window of their own; ⌘O or **Open in ArcLite** keeps one as a tab (`external-links`).
+- Split view: two tabs side by side (⌥⌘\, View ▸ Split View, or Open in Split View on a tab). Moving between the two keeps the split; any other tab ends it.
+- Mute a tab (⇧⌘M, or the speaker that appears on tabs playing sound).
+- Picture in picture for any video (⇧⌘P).
+- Tracking parameters (utm_*, fbclid, gclid, YouTube and Spotify si, ...) are removed from links before they load and from copied URLs (`clean-links`).
+- Copy Link as Markdown (⇧⌥⌘C), Duplicate Tab (⇧⌘D), Close Other Tabs.
+- Cookie banners hidden: EasyList Cookie List added to the default filter lists.
+- Reader mode (⌥⌘R): the article as clean text; Esc closes it.
+- Translate Page (Google Translate, into your system language).
+- Sleeping tabs (unloaded or frozen) fade their icon in the sidebar.
+- iCloud Drive sync for pinned tabs and the config across Macs (command bar: Sync with iCloud Drive; `sync-folder`).
 - Search a site by typing its name first: "youtube lofi", "amazon usb c cable", "maps coffee", "reddit …", "wiki …" and more (`search-site-names`). The command bar shows which site it will search; the name alone opens the site.
 - Closing a tab now shows the tab you used before it instead of its sidebar neighbor (often the last pinned tab). `close-tab-selects = below` or `above` brings back neighbor selection.
 - YouTube ad blocking (`youtube-block-ads`, on by default): video ads removed from the player data, any that still start muted and skipped, feed and sidebar ads hidden.

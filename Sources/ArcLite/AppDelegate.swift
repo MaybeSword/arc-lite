@@ -22,7 +22,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         browser.showWindow()
         for u in CLI.urlsToOpen() + pendingURLs { browser.openTab(url: u) }
         pendingURLs = []
+        browser.importPinnedFromSync()
         installMeasurementSignals()
+        if let u = CLI.externalURL {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.application(NSApp, open: [u]) }
+        }
         if let text = CLI.commandBarText {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { browser.current.commandBar.debugType(text) }
         }
@@ -60,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) { browser?.importPinnedFromSync() }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // Settings or the welcome window being open must not stop the Dock icon from showing a browser window.
         if browser?.isWindowVisible == false { browser?.showWindow() }
@@ -68,7 +74,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let browser else { pendingURLs += urls; return }
-        for u in urls { browser.openTab(url: u) }
+        // Links from other apps open in a Little Arc window (external-links = little).
+        if browser.config.string("external-links") == "little" {
+            let web = urls.filter { ["http", "https"].contains($0.scheme?.lowercased() ?? "") }
+            for u in web { browser.openLittle(u) }
+            let rest = urls.filter { u in !web.contains(u) }
+            if rest.isEmpty { return }
+            for u in rest { browser.openTab(url: u) }
+        } else {
+            for u in urls { browser.openTab(url: u) }
+        }
         // A link clicked in another app after the window was closed must not open into a hidden window,
         // and the window that got the tab comes to the front (the tab opens in the last-used window).
         if !browser.isWindowVisible { browser.showWindow() } else { browser.window.makeKeyAndOrderFront(nil) }
@@ -125,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Paste and Match Style", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift]),
             item("Delete", #selector(NSText.delete(_:))), item("Select All", #selector(NSText.selectAll(_:)), "a"),
-            .separator(), act("Find…", "find"), act("Copy URL", "copy-url"),
+            .separator(), act("Find…", "find"), act("Copy URL", "copy-url"), act("Copy Link as Markdown", "copy-markdown"),
         ])
         sub("Passwords", [
             { let i = item("Passwords for This Site…", #selector(sitePasswords)); i.target = self; return i }(),
@@ -138,6 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             act("Reload Page", "reload"), act("Reload Ignoring Cache", "hard-reload"), .separator(),
             act("Zoom In", "zoom-in"), act("Zoom Out", "zoom-out"), act("Actual Size", "zoom-reset"), .separator(),
             act("Volume Up", "volume-up"), act("Volume Down", "volume-down"), act("Reset Volume", "volume-reset"), .separator(),
+            act("Split View", "split-view"), act("Reader Mode", "reader-mode"), act("Picture in Picture", "picture-in-picture"),
+            act("Mute Tab", "mute-tab"), act("Translate Page", "translate-page"), .separator(),
             act("Stop Remote Control", "stop-remote-control"),
         ])
         sub("History", [
@@ -148,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         sub("Tabs", [
             act("Next Tab", "next-tab"), act("Previous Tab", "previous-tab"), act("Last Tab", "last-tab"), .separator(),
             act("Pin or Unpin Tab", "pin-tab"), act("New Folder", "new-folder"), .separator(),
+            act("Duplicate Tab", "duplicate-tab"), act("Close Other Tabs", "close-other-tabs"), .separator(),
             act("Next Space", "next-space"), act("Previous Space", "previous-space"),
         ])
         sub("Window", [

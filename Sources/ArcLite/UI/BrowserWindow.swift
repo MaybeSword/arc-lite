@@ -12,7 +12,7 @@ final class RootView: NSView {
 /// A window that doesn't beep for keys nobody handled. A web page hands back every key it didn't use
 /// (arrows at the end of a page, letters with no text field focused) and AppKit beeps for each one;
 /// Safari stays quiet, and so does this. Menus and shortcuts are unaffected.
-final class QuietWindow: NSWindow {
+class QuietWindow: NSWindow {
     override func noResponder(for eventSelector: Selector) {
         if eventSelector == #selector(NSResponder.keyDown(with:)) { return }
         super.noResponder(for: eventSelector)
@@ -28,6 +28,14 @@ final class BrowserWindow: NSObject {
     let notice = NoticeView()
     private(set) var sidebar: SidebarView!
     private(set) var commandBar: CommandBar!
+    /// Split view: the tab shown to the right of the active one (split-view).
+    var splitTabID: UUID?
+    /// The tab shown last, so selecting the right-hand tab swaps the two instead of ending the split.
+    private var lastShownID: UUID?
+    var splitTab: Tab? {
+        guard let id = splitTabID else { return nil }
+        return activeSpace.allTabs.first { $0.id == id && $0 !== activeTab }
+    }
     private let elsewhere = ElsewhereView()
     private(set) var peek: PeekView?
     /// Index into browser.spaces of the Space this window shows.
@@ -102,7 +110,15 @@ final class BrowserWindow: NSObject {
     /// it (an explicit selection); otherwise that case shows a placeholder.
     func showActiveTab(steal: Bool = false) {
         let t = activeTab
-        content.subviews.forEach { if $0 !== t?.webView { $0.removeFromSuperview() } }
+        // Split view lasts while you move between its two tabs; any other tab ends it.
+        if let id = splitTabID, let t {
+            if t.id == id { splitTabID = lastShownID }
+            else if t.id != lastShownID { splitTabID = nil }
+        }
+        if splitTabID != nil && splitTab == nil { splitTabID = nil }
+        let split = splitTab
+        if let split { browser.ensureLoaded(split, in: activeSpace) }
+        content.subviews.forEach { if $0 !== t?.webView && $0 !== split?.webView { $0.removeFromSuperview() } }
         if let t {
             browser.ensureLoaded(t, in: activeSpace)
             if let w = t.webView {
@@ -111,15 +127,32 @@ final class BrowserWindow: NSObject {
                     elsewhere.frame = content.bounds
                     elsewhere.update(title: t.displayTitle, style: UIStyle.current)
                     content.addSubview(elsewhere)
+                } else if let sw = split?.webView {
+                    let gap: CGFloat = 6, b = content.bounds
+                    let left = ((b.width - gap) / 2).rounded()
+                    w.frame = NSRect(x: 0, y: 0, width: left, height: b.height)
+                    w.autoresizingMask = [.width, .height, .maxXMargin]
+                    sw.frame = NSRect(x: left + gap, y: 0, width: b.width - left - gap, height: b.height)
+                    sw.autoresizingMask = [.width, .height, .minXMargin]
+                    for v in [w, sw] {
+                        v.wantsLayer = true
+                        v.layer?.cornerRadius = content.layer?.cornerRadius ?? 0
+                        v.layer?.masksToBounds = true
+                        if v.superview !== content { content.addSubview(v) }
+                    }
+                    content.layer?.backgroundColor = NSColor.clear.cgColor
+                    if !commandBar.isOpen && sidebar.address.currentEditor() == nil && peek == nil { window.makeFirstResponder(w) }
                 } else {
                     w.frame = content.bounds
                     w.autoresizingMask = [.width, .height]
+                    w.layer?.cornerRadius = 0
                     content.addSubview(w)
                     owner?.showActiveTab()
                     if !commandBar.isOpen && sidebar.address.currentEditor() == nil && peek == nil { window.makeFirstResponder(w) }
                 }
             }
         }
+        lastShownID = t?.id
         window.title = t?.displayTitle ?? "ArcLite"
         sidebar.rebuild()
     }

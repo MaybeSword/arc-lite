@@ -27,7 +27,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var memoryPressure: DispatchSourceMemoryPressure?
     /// Destinations of downloads in progress.
     private let downloads = DownloadList()
-    private var popupWindows: [ObjectIdentifier: (window: NSWindow, space: Space)] = [:]
+    /// The last tracked URL cleaned in each web view, to let a redirect back to it through.
+    var cleanedLinks: [ObjectIdentifier: (url: URL, at: Date)] = [:]
+    var popupWindows: [ObjectIdentifier: (window: NSWindow, space: Space)] = [:]
     /// The last finished download, for "Show Last Download in Finder".
     private var lastDownload: URL?
     /// Popup web views and the tab that opened them, to return there when the popup closes itself.
@@ -269,6 +271,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private func installKeyMonitor() {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            // Little Arc window: ⌘O keeps the page as a tab.
+            if let little = e.window as? LittleWindow, let combo = KeyCombo(event: e), self?.keymap[combo] == "keep-little-window" {
+                little.keepAsTab?(); return nil
+            }
             guard let self, let w = self.browserWindow(for: e.window) else { return e }
             // Escape closes Peek (the page in it has the keyboard).
             if w.peek != nil, e.keyCode == 53, e.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
@@ -284,6 +290,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     func perform(_ action: String) {
         if performPageTool(action) { return }
+        if performQualityOfLife(action) { return }
         let wv = activeTab?.webView
         switch action {
         case "new-window": newWindow()
@@ -334,7 +341,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         case "open-config": ConfigManager.shared.openInEditor()
         case "open-settings": showSettings()
         case "copy-url":
-            if let u = activeTab?.url {
+            if let u = activeTab?.url.map(cleanedForSharing) {
                 NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.absoluteString, forType: .string)
                 showNotice("Copied \(u.absoluteString)")
             }
@@ -430,6 +437,13 @@ final class BrowserController: NSObject, NSWindowDelegate {
             out.append(.init(title: "Web Inspector", subtitle: "", icon: "settings") { [weak self] in self?.perform("web-inspector") })
             out.append(.init(title: "Close Tab", subtitle: "", icon: "close") { [weak self] in self?.close(t) })
         }
+        out += qualityOfLifeCommands()
+        out.append(.init(title: syncFolder == nil ? "Sync with iCloud Drive" : "Sync Pinned Tabs Now",
+                         subtitle: syncFolder == nil ? "Pinned tabs and config across your Macs" : "Check iCloud Drive for changes from your other Macs",
+                         icon: "reload") { [weak self] in
+            guard let self else { return }
+            if self.syncFolder == nil { self.setUpICloudSync() } else { self.importPinnedFromSync(); self.exportPinnedForSync() }
+        })
         out += siteTweakCommands()
         for (i, s) in spaces.enumerated() where i != activeSpaceIndex {
             out.append(.init(title: "Switch to \(s.spec.name)", subtitle: "", icon: SpaceIcon.isIcon(s.spec.icon) ? s.spec.icon : "spaces") { [weak self] in self?.switchSpace(to: i) })
@@ -710,7 +724,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     /// The configuration of every page ArcLite makes (tabs and Peek), so a Peek kept as a tab has
     /// the same media and unsent-input tracking as any other tab.
-    private func makeConfiguration(for space: Space) -> WKWebViewConfiguration {
+    func makeConfiguration(for space: Space) -> WKWebViewConfiguration {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = dataStore(for: space)
         // Safari's protections, set explicitly so they never depend on a default: warnings for known
@@ -754,6 +768,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         if !ua.isEmpty { w.customUserAgent = ua }
         setTransparent(w, config.bool("webview-transparent"))
         tab.webView = w
+        if tab.muted { Self.applyMute(true, to: w) }
         tab.frozen = false
         tab.loadedAt = Date()
         tab.playingFrames = []
@@ -789,12 +804,12 @@ final class BrowserController: NSObject, NSWindowDelegate {
         scheduleSave()
     }
 
-    private func tab(for w: WKWebView) -> (Tab, Space)? {
+    func tab(for w: WKWebView) -> (Tab, Space)? {
         for s in spaces { if let t = s.allTabs.first(where: { $0.webView === w }) { return (t, s) } }
         return nil
     }
 
-    private func destroy(_ tab: Tab) {
+    func destroy(_ tab: Tab) {
         tab.observations = []
         if let w = tab.webView { releaseContentController(of: w) }
         if let w = tab.webView { popupOpeners[ObjectIdentifier(w)] = nil }
@@ -1151,6 +1166,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let ok = state.save()
         if !ok && !state.saveBlocked && !saveFailed { showNotice("Could not save the session; recent tab changes may be lost (see log)") }
         saveFailed = !ok && !state.saveBlocked
+        if ok { exportPinnedForSync() }
         return ok
     }
 
@@ -1371,7 +1387,10 @@ extension BrowserController: WKScriptMessageHandler {
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         guard m.name == MediaTracker.handlerName, let w = m.webView, let (t, _) = tab(for: w) else { return }
         if let (frame, playing) = MediaTracker.parse(m.body) {
+            let was = t.playingFrames.isEmpty
             if playing { t.playingFrames.insert(frame) } else { t.playingFrames.remove(frame) }
+            // The sidebar shows a speaker on tabs playing sound.
+            if was != t.playingFrames.isEmpty { rebuildSidebars() }
         } else if let (frame, dirty) = MediaTracker.parseDirty(m.body) {
             if dirty { t.dirtyFrames.insert(frame) } else { t.dirtyFrames.remove(frame) }
         }
@@ -1505,6 +1524,19 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             decisionHandler(.cancel); return
         }
         if navigationAction.shouldPerformDownload { decisionHandler(.download); return }
+        // Tracking parameters (utm_*, fbclid, ...) come off before the page loads. A site that
+        // redirects straight back to the tracked URL is let through, so this can never loop.
+        if navigationAction.targetFrame?.isMainFrame == true, config.bool("clean-links"), navigationAction.request.httpMethod == "GET",
+           let u = navigationAction.request.url {
+            let clean = LinkCleaner.clean(u)
+            let key = ObjectIdentifier(webView)
+            if clean != u, !(cleanedLinks[key].map { $0.url == u && Date().timeIntervalSince($0.at) < 10 } ?? false) {
+                cleanedLinks[key] = (u, Date())
+                decisionHandler(.cancel)
+                webView.load(URLRequest(url: clean))
+                return
+            }
+        }
         // Shift-click, or a link from a pinned tab to another site: Peek.
         if let (t, sp) = tab(for: webView), let u = navigationAction.request.url, navigationAction.targetFrame?.isMainFrame == true,
            shouldPeek(navigationAction, from: t) {

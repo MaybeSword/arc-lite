@@ -62,6 +62,8 @@ final class Tab {
     var frozen = false
     /// Volume Master style gain for this tab (1 = 100%, up to SiteTweaks.maxVolume). Not saved.
     var volume: Double = 1
+    /// Page muted (mute-tab). Not saved.
+    var muted = false
     /// When the current web view was created (lifecycle counts it as use).
     var loadedAt: Date?
     /// Frame ids currently playing audible media (see MediaTracker).

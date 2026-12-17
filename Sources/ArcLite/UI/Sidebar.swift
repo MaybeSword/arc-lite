@@ -591,6 +591,8 @@ final class TabRow: DraggableRow {
     private let icon = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private let close = ToolbarButton(icon: "close", label: "Close Tab", target: nil, action: #selector(closeTab))
+    /// Shown while the tab plays sound or is muted; a click mutes or unmutes it.
+    private let audio = ToolbarButton(icon: "speaker", label: "Mute Tab", target: nil, action: #selector(toggleMute))
     private var active = false
     private var theme: ResolvedTheme?
     private var accent: NSColor = .controlAccentColor
@@ -613,20 +615,26 @@ final class TabRow: DraggableRow {
         close.target = self
         close.action = #selector(closeTab)
         close.alphaValue = 0
+        audio.target = self
+        audio.action = #selector(toggleMute)
 
-        for v in [icon, label, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [icon, label, audio, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: close.leadingAnchor, constant: -4),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: audio.leadingAnchor, constant: -4),
+            audio.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -2),
+            audio.centerYAnchor.constraint(equalTo: centerYAnchor),
             close.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private var audioShown: Bool { tab.muted || (tab.webView != nil && !tab.playingFrames.isEmpty) }
 
     override var dragID: UUID { tab.id }
     override var dragURL: URL? { tab.url }
@@ -645,6 +653,8 @@ final class TabRow: DraggableRow {
                            icon.heightAnchor.constraint(equalToConstant: style.iconSize),
                            icon.leadingAnchor.constraint(equalTo: leadingAnchor,
                                                          constant: inset + 2 + CGFloat(min(depth, 4)) * (style.iconSize + 4)),
+                           audio.widthAnchor.constraint(equalToConstant: audioShown ? closeSize : 0),
+                           audio.heightAnchor.constraint(equalToConstant: closeSize),
                            close.widthAnchor.constraint(equalToConstant: closeSize),
                            close.heightAnchor.constraint(equalToConstant: closeSize),
                            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -((style.rowHeight - closeSize) / 2).rounded())]
@@ -654,8 +664,16 @@ final class TabRow: DraggableRow {
         icon.contentTintColor = theme.secondaryForeground
         label.stringValue = tab.displayTitle
         label.font = active ? style.font.withWeight(.medium) : style.font
-        // Unloaded tabs are dimmed, like Safari's suspended tabs.
+        // Unloaded tabs are dimmed, like Safari's suspended tabs; sleeping ones (unloaded or frozen)
+        // fade their icon too, so you can see what isn't using memory.
         label.textColor = tab.webView == nil && !active ? theme.secondaryForeground : theme.foreground
+        icon.alphaValue = (tab.webView == nil || tab.frozen) && !active ? 0.45 : 1
+        audio.isHidden = !audioShown
+        audio.apply(style: style, color: theme.secondaryForeground)
+        audio.iconScale = 0.8
+        audio.alphaValue = tab.muted ? 0.45 : 1
+        audio.toolTip = tab.muted ? "Unmute Tab" : "Mute Tab"
+        audio.layer?.cornerRadius = closeSize / 2
         close.apply(style: style, color: theme.secondaryForeground)
         close.toolTip = tab.pinned ? "Unload (back to pinned URL)" : "Close Tab"
         close.iconScale = 0.75
@@ -707,6 +725,8 @@ final class TabRow: DraggableRow {
         browser.close(tab)
     }
     @objc private func closeTab() { browser.close(tab) }
+    @objc private func toggleMute() { browser.setMuted(tab, !tab.muted) }
+    @objc private func openSplit() { browser.split(with: tab) }
 
     @objc private func renameTab() {
         let alert = NSAlert()
@@ -738,6 +758,12 @@ final class TabRow: DraggableRow {
         if tab.url != nil { m.addItem(withTitle: "Duplicate", action: #selector(duplicate), keyEquivalent: "").target = self }
         if tab.webView != nil {
             m.addItem(withTitle: "Unload from Memory", action: #selector(unload), keyEquivalent: "").target = self
+        }
+        if tab !== host.activeTab {
+            m.addItem(withTitle: "Open in Split View", action: #selector(openSplit), keyEquivalent: "").target = self
+        }
+        if tab.muted || !tab.playingFrames.isEmpty {
+            m.addItem(withTitle: tab.muted ? "Unmute Tab" : "Mute Tab", action: #selector(toggleMute), keyEquivalent: "").target = self
         }
         m.addItem(.separator())
         m.addItem(withTitle: "Add to New Folder", action: #selector(addToNewFolder), keyEquivalent: "").target = self

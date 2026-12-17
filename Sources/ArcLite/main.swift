@@ -21,6 +21,11 @@ if let i = args.firstIndex(of: "--type-in-command-bar"), i + 1 < args.count {
     CLI.commandBarText = args[i + 1]
     args.removeSubrange(i...(i + 1))
 }
+// Hidden debug flag: opens this URL as if another app had (Little Arc checks).
+if let i = args.firstIndex(of: "--open-external"), i + 1 < args.count {
+    CLI.externalURL = URL(string: args[i + 1])
+    args.removeSubrange(i...(i + 1))
+}
 if let code = CLI.run(args) { exit(code) }
 
 let app = NSApplication.shared
