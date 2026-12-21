@@ -51,6 +51,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 - Documentation for users and forks: usage guide, Arc comparison, security policy, forking guide.
 
 ### Fixed
+- Private windows no longer leak: a new tab in a Private window no longer follows a `site = … space=name` rule into a normal Space; zoom, site permissions and finished downloads from Private windows stay in memory instead of being written to zoom.json, site-permissions.json and downloads.json; sleep/wake tab timers, link-hint and site-tweak updates now reach Private tabs too; and **Open anyway** on a blocked pop-up opens in the opener's own Space (so a Private pop-up stays Private).
 - The command bar no longer goes blank when its result list grows while you type (with Liquid Glass the field and rows were laid out for the old, shorter size and ended up hidden).
 - Site location requests: ArcLite now asks macOS for Location Services access when a site you allowed needs it, and says how to turn it on in System Settings when it's off, instead of failing silently.
 - No more system beep when pressing keys a page doesn't use (arrows at the end of a page, letters with no text field focused).

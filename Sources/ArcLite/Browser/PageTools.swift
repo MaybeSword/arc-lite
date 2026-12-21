@@ -85,7 +85,7 @@ extension BrowserController {
     private func setZoom(_ level: Double, on wv: WKWebView) {
         wv.pageZoom = CGFloat(level)
         pageTools.zoom.set(level, for: wv.url)
-        pageTools.saveZoom()
+        if PrivateBrowsing.savesZoom(isPrivate: !wv.configuration.websiteDataStore.isPersistent) { pageTools.saveZoom() }
         if let k = ZoomMemory.key(for: wv.url) { showNotice("\(k): \(Int((level * 100).rounded()))%") }
     }
 
@@ -195,7 +195,10 @@ extension BrowserController {
                 guard webView.url.flatMap(SitePermissions.origin(of:)) == key else { decide(false); done(); return }
                 let allowed = r == .alertFirstButtonReturn
                 self.pageTools.permissions.set(allowed, for: key, kinds)
-                if kinds.contains(where: SitePermissions.persistent.contains) { self.pageTools.savePermissions() }
+                if kinds.contains(where: SitePermissions.persistent.contains),
+                   PrivateBrowsing.savesPermissions(isPrivate: !webView.configuration.websiteDataStore.isPersistent) {
+                    self.pageTools.savePermissions()
+                }
                 decide(allowed)
                 done()
             }

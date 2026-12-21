@@ -12,6 +12,7 @@ final class DownloadList: ObservableObject {
     @Published private(set) var finished: [URL] = []
     private var panel: NSWindow?
     private let file: URL
+    private var privateDownloads: Set<ObjectIdentifier> = []
 
     init(file: URL = SavedState.directory.appendingPathComponent("downloads.json")) {
         self.file = file
@@ -32,8 +33,9 @@ final class DownloadList: ObservableObject {
         panel?.makeKeyAndOrderFront(nil)
     }
 
-    func start(_ download: WKDownload, file: URL) {
+    func start(_ download: WKDownload, file: URL, isPrivate: Bool = false) {
         active.insert(Transfer(download: download, file: file), at: 0)
+        if isPrivate { privateDownloads.insert(ObjectIdentifier(download)) }
         NSApp.dockTile.badgeLabel = String(active.count)
     }
 
@@ -43,14 +45,15 @@ final class DownloadList: ObservableObject {
     }
 
     func finish(_ download: WKDownload, file: URL) {
+        let isPrivate = privateDownloads.remove(ObjectIdentifier(download)) != nil
         remove(download)
-        remember(file)
+        remember(file, isPrivate: isPrivate)
     }
 
-    func remember(_ url: URL) {
+    func remember(_ url: URL, isPrivate: Bool = false) {
         finished.removeAll { $0 == url }
         finished = [url] + finished.prefix(99)
-        save()
+        if PrivateBrowsing.savesDownloads(isPrivate: isPrivate) { save() }
     }
 
     func clear() {

@@ -287,7 +287,7 @@ extension BrowserController {
     /// Sends changed switches to every open page.
     func pushSiteTweaks() {
         guard let data = try? JSONEncoder().encode(siteTweaks), let json = String(data: data, encoding: .utf8) else { return }
-        for s in spaces { for t in s.allTabs {
+        for s in allSpaces { for t in s.allTabs {
             t.webView?.evaluateJavaScript("window.__arcliteTweaks && window.__arcliteTweaks.update(\(json))", in: nil, in: .defaultClient)
         } }
     }
