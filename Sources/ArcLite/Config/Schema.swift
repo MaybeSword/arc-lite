@@ -295,6 +295,9 @@ enum Schema {
         OptionDef(key: "command-bar-history-results", kind: .int(0...30), defaults: ["4"],
                   description: "Most history and archive rows the command bar mixes in while you type. \"history:\" or \"archive:\" in front of the query lists only those.",
                   category: "History"),
+        OptionDef(key: "page-index-max-mb", kind: .int(0...100_000), defaults: ["200"],
+                  description: "Maximum MB of page content in the on-device full-text index, excluding SQLite overhead. With history enabled and a positive history limit, eligible pages are saved as reader text and HTML. The oldest pages are dropped first. 0 disables the index. Clear History removes saved copies. Private windows are skipped.",
+                  category: "History"),
 
         // Privacy
         OptionDef(key: "content-blocking", kind: .bool, defaults: ["true"],

@@ -8,6 +8,8 @@ enum PrivateBrowsing {
 
     /// Browsing history (and title updates) are not recorded for pages in a Private window.
     static func recordsHistory(isPrivate: Bool) -> Bool { !isPrivate }
+    /// The on-device page index (full text and saved reader copies) skips Private windows.
+    static func indexesPages(isPrivate: Bool) -> Bool { !isPrivate }
     /// Private tabs, their Space and the window are left out of state.json.
     static func savesSession(isPrivate: Bool) -> Bool { !isPrivate }
     /// Closed private tabs are not kept in the archive or Reopen Closed Tab.

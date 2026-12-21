@@ -53,6 +53,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private let separateCookies: Bool
     let history = HistoryStore(file: SavedState.directory.appendingPathComponent("history.json"))
     let archive = ArchiveStore(file: SavedState.directory.appendingPathComponent("archive.json"))
+    /// On-device full-text index and saved reader copies of pages read (PageIndex.swift).
+    var pageIndexGeneration = UUID()
+    let pageIndex = PageIndex(file: SavedState.directory.appendingPathComponent("page-index.sqlite"),
+                              maxMB: ConfigManager.shared.config.int("page-index-max-mb"))
     private let contentBlocker = ContentBlocker(directory: SavedState.directory)
     let locationAccess = LocationAccess()
     /// Site permissions, per-host zoom, find and web notifications (PageTools.swift).
@@ -202,6 +206,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         history.recording = c.bool("history")
         history.maxEntries = c.int("history-max-entries")
         history.prune()
+        pageIndex.maxMB = c.int("page-index-max-mb")
         archive.maxEntries = c.int("archive-max-entries")
         archive.keep = c.duration("archive-keep")
         archive.prune()
@@ -422,7 +427,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 self?.closedTabs.removeAll()
                 self?.closedWindows.removeAll()
                 self?.scheduleSave()
-                self?.showNotice(self?.history.clear() == true ? "History cleared" : "Could not clear history on disk")
+                let cleared = self?.history.clear() == true
+                self?.pageIndexGeneration = UUID()
+                let indexCleared = self?.pageIndex.clear() == true
+                self?.showNotice(cleared && indexCleared ? "History cleared" : "Could not clear history on disk")
             },
             .init(title: "Clear Archive", subtitle: "\(archive.tabs.count) tab(s)", icon: "trash") { [weak self] in
                 self?.closedTabs.removeAll()
@@ -1589,13 +1597,18 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             popup.window.title = webView.url?.host ?? "ArcLite"
             return
         }
-        if let sp = peekSpaces[ObjectIdentifier(webView)], PrivateBrowsing.recordsHistory(isPrivate: sp.isPrivate), config.bool("history"), let u = webView.url {
+        let peekSpace = peekSpaces[ObjectIdentifier(webView)]
+        if let sp = peekSpace, PrivateBrowsing.recordsHistory(isPrivate: sp.isPrivate), config.bool("history"), let u = webView.url {
             history.record(url: u, title: webView.title ?? "", space: sp.spec.name)
         }
-        guard let (t, s) = tab(for: webView) else { return }
+        guard let (t, s) = tab(for: webView) else {
+            if let sp = peekSpace { indexPageIfNeeded(webView, isPrivate: sp.isPrivate) }
+            return
+        }
         if PrivateBrowsing.recordsHistory(isPrivate: s.isPrivate), config.bool("history"), let u = webView.url {
             history.record(url: u, title: webView.title ?? t.title, space: s.spec.name)
         }
+        indexPageIfNeeded(webView, isPrivate: s.isPrivate)
         fetchFavicon(for: t)
         restoreVolume(t)
         mediaNavigationFinished(t)
