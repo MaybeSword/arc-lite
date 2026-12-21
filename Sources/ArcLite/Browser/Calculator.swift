@@ -14,6 +14,27 @@ enum Calculator {
         evaluate(expression).map(format)
     }
 
+    /// True for bare numeric literals ("42", "3.14", "-5") with no operation, constant, percent,
+    /// or parentheses, so the command bar searches for them instead of copying them.
+    static func isPlainNumber(_ s: String) -> Bool {
+        let t = normalize(s).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return false }
+        var chars = Array(t)
+        if chars[0] == "+" || chars[0] == "-" { chars.removeFirst() }
+        var digits = 0
+        var dots = 0
+        for c in chars {
+            if c.isASCII && c.isNumber { digits += 1 }
+            else if c == "." {
+                dots += 1
+                if dots > 1 { return false }
+            } else {
+                return false
+            }
+        }
+        return digits > 0
+    }
+
     /// A compact decimal without trailing zeros; scientific notation for very large or tiny values.
     static func format(_ value: Double) -> String {
         guard value.isFinite else { return "" }

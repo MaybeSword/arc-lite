@@ -34,7 +34,7 @@ extension CommandBar {
     func smartItems(_ q: String) -> [Item] {
         let text = q.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return [] }
-        if text.contains(where: { $0.isNumber }), let calc = Calculator.result(for: text) {
+        if text.contains(where: { $0.isNumber }), !Calculator.isPlainNumber(text), let calc = Calculator.result(for: text) {
             return [Item(title: "= \(calc)", subtitle: "Calculator · Enter copies", icon: "plus") { [weak browser] in
                 Self.copyToPasteboard(calc, notice: "Copied \(calc)", browser: browser)
             }]

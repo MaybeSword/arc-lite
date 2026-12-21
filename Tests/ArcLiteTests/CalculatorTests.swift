@@ -53,6 +53,15 @@ final class CalculatorTests: XCTestCase {
         XCTAssertEqual(Calculator.format(-0.0), "0")
     }
 
+    func testIsPlainNumber() {
+        for s in ["42", "2026", "404", "3.14", "192.168", "-42", "+5", "−42", ".5", " 100 "] {
+            XCTAssertTrue(Calculator.isPlainNumber(s), "expected plain number: \(s)")
+        }
+        for s in ["2+2", "2-1", "1e3", "2e", "50%", "2pi", "2(3)", "10 mod 3", "sqrt(16)", "1/2", "(42)", "", ".", "-"] {
+            XCTAssertFalse(Calculator.isPlainNumber(s), "expected non-plain expression: \(s)")
+        }
+    }
+
     func testInvalidExpressions() {
         for s in ["", "   ", "2+", "1/0", "sqrt(-1)", "foo(2)", "2 3", "1.2.3", "(2+3", "10 mod 0", "hello"] {
             XCTAssertNil(Calculator.evaluate(s), "should not evaluate: \(s)")

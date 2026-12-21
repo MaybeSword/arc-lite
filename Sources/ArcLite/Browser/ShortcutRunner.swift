@@ -84,11 +84,13 @@ enum ShortcutRunner {
             return []
         }
         // Don't let a stuck CLI freeze the command bar; terminate after a short wait.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+        let timeout = DispatchWorkItem {
             if p.isRunning { p.terminate() }
         }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5, execute: timeout)
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
+        timeout.cancel()
         guard p.terminationStatus == 0 else {
             Log.write("shortcuts list exited \(p.terminationStatus)")
             return []
@@ -105,17 +107,6 @@ enum ShortcutRunner {
         let out = Pipe()
         p.standardOutput = out
         p.standardError = out
-        p.terminationHandler = { proc in
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            let message = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            let status = proc.terminationStatus
-            lock.lock()
-            running.removeAll { $0 === proc }
-            lock.unlock()
-            if status != 0 {
-                DispatchQueue.main.async { Log.write("shortcut \(n) failed (\(status)): \(message)") }
-            }
-        }
         lock.lock()
         running.append(p)
         lock.unlock()
@@ -126,6 +117,34 @@ enum ShortcutRunner {
             running.removeAll { $0 === p }
             lock.unlock()
             Log.write("shortcut \(n) could not start: \(error.localizedDescription)")
+            return
+        }
+        // Drain stdout/stderr concurrently so a shortcut producing more than the pipe buffer
+        // cannot block waiting to write and deadlock before exiting.
+        DispatchQueue.global(qos: .utility).async {
+            let reader = out.fileHandleForReading
+            var output = Data()
+            let limit = 65_536
+            while true {
+                let done = autoreleasepool {
+                    let chunk = reader.availableData
+                    if chunk.isEmpty { return true }
+                    if output.count < limit {
+                        output.append(chunk.prefix(limit - output.count))
+                    }
+                    return false
+                }
+                if done { break }
+            }
+            p.waitUntilExit()
+            let message = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let status = p.terminationStatus
+            lock.lock()
+            running.removeAll { $0 === p }
+            lock.unlock()
+            if status != 0 {
+                DispatchQueue.main.async { Log.write("shortcut \(n) failed (\(status)): \(message)") }
+            }
         }
     }
 }
