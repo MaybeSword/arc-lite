@@ -57,6 +57,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     var pageIndexGeneration = UUID()
     let pageIndex = PageIndex(file: SavedState.directory.appendingPathComponent("page-index.sqlite"),
                               maxMB: ConfigManager.shared.config.int("page-index-max-mb"))
+    /// In-flight saved-copy loads, so didFinish/loadFailed skip history, re-indexing and retry loops.
+    private var savedCopyNavigations: [ObjectIdentifier: WKNavigation] = [:]
     private let contentBlocker = ContentBlocker(directory: SavedState.directory)
     let locationAccess = LocationAccess()
     /// Site permissions, per-host zoom, find and web notifications (PageTools.swift).
@@ -1608,7 +1610,13 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if let popup = popupWindows[ObjectIdentifier(webView)] {
+        let key = ObjectIdentifier(webView)
+        if let saved = savedCopyNavigations[key], saved === navigation {
+            savedCopyNavigations.removeValue(forKey: key)
+            if let (t, _) = tab(for: webView), t === activeTab { sidebar.updateAddress() }
+            return
+        }
+        if let popup = popupWindows[key] {
             popup.window.title = webView.url?.host ?? "ArcLite"
             return
         }
@@ -1633,12 +1641,17 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         applyReaderDefaultIfNeeded(t)
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(webView, error) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(webView, error) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(webView, error, navigation: navigation, isProvisional: false) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(webView, error, navigation: navigation, isProvisional: true) }
 
     private func isPeek(_ webView: WKWebView) -> Bool { windows.contains { $0.peek?.webView === webView } }
 
-    private func loadFailed(_ webView: WKWebView, _ error: Error) {
+    private func loadFailed(_ webView: WKWebView, _ error: Error, navigation: WKNavigation?, isProvisional: Bool) {
+        let key = ObjectIdentifier(webView)
+        if let saved = savedCopyNavigations[key], let navigation, saved === navigation {
+            savedCopyNavigations.removeValue(forKey: key)
+            return
+        }
         let e = error as NSError
         // Cancelled, "frame load interrupted" (a download or external app took over).
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
@@ -1648,15 +1661,35 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         }
         let visible = isPeek(webView) || tab(for: webView).map { t in windows.contains { $0.activeTab === t.0 } } == true
         if visible { showNotice(e.localizedDescription) }
-        showSavedCopyIfAvailable(webView, failingURL: e.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? webView.url)
+        // During provisional failures webView.url is still the previous page; never fall back to it.
+        let failingURL = isProvisional
+            ? (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
+            : (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? webView.url)
+        showSavedCopyIfAvailable(webView, failingURL: failingURL)
+    }
+
+    /// Wraps a saved reader copy in a self-contained UTF-8 document with a restrictive CSP so it
+    /// keeps its title and cannot run active content in the failed site's origin.
+    static func savedCopyDocument(title: String, bodyHTML: String) -> String {
+        let escapedTitle = title
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+        let banner = "<div style='background:#fff3cd;color:#664d03;font:13px -apple-system;padding:8px 14px;border-bottom:1px solid #e0c36a'>Showing a saved copy — the live page didn't load.</div>"
+        return "<!doctype html><html><head><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; base-uri 'none'; img-src http: https: data:; style-src 'unsafe-inline'\"><title>\(escapedTitle)</title></head><body>\(banner)\(bodyHTML)</body></html>"
     }
 
     /// A saved reader copy stands in when the live page is gone or fails to load, so a page once
     /// read (and indexed) stays reachable even offline or after the site disappears.
     private func showSavedCopyIfAvailable(_ webView: WKWebView, failingURL: URL?) {
-        guard let failingURL, let copy = pageIndex.savedCopy(url: failingURL.absoluteString), !copy.html.isEmpty else { return }
-        let banner = "<div style='background:#fff3cd;color:#664d03;font:13px -apple-system;padding:8px 14px;border-bottom:1px solid #e0c36a'>Showing a saved copy — the live page didn't load.</div>"
-        webView.loadHTMLString(banner + copy.html, baseURL: failingURL)
+        guard webView.configuration.websiteDataStore.isPersistent,
+              let failingURL,
+              let copy = pageIndex.savedCopy(url: failingURL.absoluteString),
+              !copy.html.isEmpty else { return }
+        if let nav = webView.loadHTMLString(Self.savedCopyDocument(title: copy.title, bodyHTML: copy.html), baseURL: failingURL) {
+            savedCopyNavigations[ObjectIdentifier(webView)] = nav
+        }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

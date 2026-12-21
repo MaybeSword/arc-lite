@@ -20,7 +20,8 @@ enum PageSearchRanking {
         var out: [Row] = []
         for m in matches {
             guard !existingURLs.contains(m.url), seen.insert(m.url).inserted else { continue }
-            out.append(Row(url: m.url, title: m.title.isEmpty ? m.url : m.title, snippet: m.snippet))
+            let snippet = m.snippet.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            out.append(Row(url: m.url, title: m.title.isEmpty ? m.url : m.title, snippet: snippet))
             if out.count >= limit { break }
         }
         return out

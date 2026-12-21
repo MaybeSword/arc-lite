@@ -45,4 +45,22 @@ final class PageSearchRankingTests: XCTestCase {
         ]
         XCTAssertTrue(PageSearchRanking.merge(matches: matches, excluding: [], limit: 0).isEmpty)
     }
+
+    func testCollapsesSnippetWhitespace() {
+        let matches: [(url: String, title: String, snippet: String)] = [
+            (url: "https://a.com", title: "A", snippet: "first line\n\n  second\tline"),
+        ]
+        XCTAssertEqual(PageSearchRanking.merge(matches: matches, excluding: [], limit: 5).first?.snippet,
+                       "first line second line")
+    }
+
+    func testSavedCopyDocumentEscapesTitleAndSetsCSP() {
+        let doc = BrowserController.savedCopyDocument(title: "A & <B> \"C\"", bodyHTML: "<p>Saved body</p>")
+        XCTAssertTrue(doc.contains("<meta charset='utf-8'>"))
+        XCTAssertTrue(doc.contains("Content-Security-Policy"))
+        XCTAssertTrue(doc.contains("default-src 'none'"))
+        XCTAssertTrue(doc.contains("base-uri 'none'"))
+        XCTAssertTrue(doc.contains("<title>A &amp; &lt;B&gt; &quot;C&quot;</title>"))
+        XCTAssertTrue(doc.contains("<p>Saved body</p>"))
+    }
 }
