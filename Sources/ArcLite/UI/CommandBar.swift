@@ -209,7 +209,9 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         results.scrollToVisible(r)
     }
 
-    private func refresh() {
+    private var loadingShortcuts = false
+
+    private func refresh(shortcutLoadFailed: Bool = false) {
         let q = field.stringValue.trimmingCharacters(in: .whitespaces)
         let lq = q.lowercased()
         var out: [Item] = []
@@ -228,7 +230,21 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             return
         }
         // "Run Shortcut <name>" lists matching macOS Shortcuts.
-        if let shortcuts = shortcutItems(q, limit: style.commandBarMaxResults) {
+        if let name = ShortcutRunner.query(from: q) {
+            let shortcuts: [Item]
+            if shortcutLoadFailed {
+                shortcuts = [Item(title: "Couldn’t load shortcuts", subtitle: "Edit your query to retry", icon: "help") {}]
+            } else if !loadingShortcuts, let names = ShortcutRunner.list(completion: { [weak self] success in
+                guard let self else { return }
+                self.loadingShortcuts = false
+                guard !self.isHidden, !self.findMode, ShortcutRunner.query(from: self.field.stringValue) != nil else { return }
+                self.refresh(shortcutLoadFailed: !success)
+            }) {
+                shortcuts = shortcutItems(name, names: names, limit: style.commandBarMaxResults)
+            } else {
+                loadingShortcuts = true
+                shortcuts = [Item(title: "Loading shortcuts…", subtitle: "", icon: "code") {}]
+            }
             items = shortcuts
             selected = 0
             renderRows()
@@ -266,7 +282,6 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         let exact = commands.filter { $0.title.lowercased() == lq }
         let promoted = lq.count >= 2 ? commands.filter { Self.startsWord($0.title, lq) && $0.title.lowercased() != lq } : []
         out += exact
-        out += smartItems(q)
         if !q.isEmpty {
             let (url, isSearch) = browser.resolveInput(q)
             let site = browser.searchSite(q)
@@ -274,11 +289,12 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             if let site, isSearch, !site.query.isEmpty { title = "Search \(site.title) for “\(site.query)”" }
             else if let site, !isSearch, site.query.isEmpty, url?.isFileURL == false { title = "Open \(site.title)" }
             else { title = isSearch ? "Search for “\(q)”" : "Open \(url?.absoluteString ?? q)" }
-            out.append(Item(title: title,
+            let navigation = Item(title: title,
                             subtitle: isSearch ? (url?.host ?? "") : (site != nil ? (url?.host ?? "") : ""),
                             icon: isSearch ? "search" : "globe") { [weak browser] in
                 browser?.navigate(q, newTab: newTab || Self.commandHeld)
-            })
+            }
+            out += CommandBarOrdering.rows(for: q, navigation: navigation, smart: smartItems(q))
         }
         out += promoted
         // Open tabs across all Spaces.

@@ -49,30 +49,33 @@ enum ShortcutRunner {
         }
     }
 
-    /// Cached `shortcuts list` result; refreshed when older than `maxAge`.
-    static func list(maxAge: TimeInterval = 30) -> [String] {
-        lock.lock()
-        if Date().timeIntervalSince(cacheDate) < maxAge {
-            let cached = cache
-            lock.unlock()
-            return cached
+    @MainActor private static var waiters: [(Bool) -> Void] = []
+
+    /// Return a warm cache immediately. Each waiting bar refreshes its current query once.
+    @MainActor static func list(maxAge: TimeInterval = 30, completion: @escaping (Bool) -> Void) -> [String]? {
+        if Date().timeIntervalSince(cacheDate) < maxAge { return cache }
+        waiters.append(completion)
+        guard waiters.count == 1 else { return nil }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let names = loadList()
+            DispatchQueue.main.async {
+                if let names {
+                    cache = names
+                    cacheDate = Date()
+                }
+                let callbacks = waiters
+                waiters.removeAll()
+                callbacks.forEach { $0(names != nil) }
+            }
         }
-        lock.unlock()
-        let names = loadList()
-        lock.lock()
-        cache = names
-        cacheDate = Date()
-        lock.unlock()
-        return names
+        return nil
     }
 
-    static func invalidateCache() {
-        lock.lock()
+    @MainActor static func invalidateCache() {
         cacheDate = .distantPast
-        lock.unlock()
     }
 
-    private static func loadList() -> [String] {
+    private static func loadList() -> [String]? {
         let p = Process()
         p.executableURL = executable
         p.arguments = ["list"]
@@ -81,19 +84,20 @@ enum ShortcutRunner {
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch {
             Log.write("shortcuts list could not start: \(error.localizedDescription)")
-            return []
+            return nil
         }
         // Don't let a stuck CLI freeze the command bar; terminate after a short wait.
+        let deadline = DispatchTime.now() + 1.5
         let timeout = DispatchWorkItem {
             if p.isRunning { p.terminate() }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5, execute: timeout)
+        DispatchQueue.global().asyncAfter(deadline: deadline, execute: timeout)
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         timeout.cancel()
-        guard p.terminationStatus == 0 else {
+        guard DispatchTime.now() < deadline, p.terminationStatus == 0 else {
             Log.write("shortcuts list exited \(p.terminationStatus)")
-            return []
+            return nil
         }
         return parseList(String(decoding: data, as: UTF8.self))
     }

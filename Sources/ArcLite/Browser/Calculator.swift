@@ -120,7 +120,7 @@ enum Calculator {
             guard var v = parseUnary() else { return nil }
             while true {
                 skipSpaces()
-                if match("*") {
+                if match("*") || match("x") || match("X") {
                     guard let r = parseUnary() else { return nil }
                     v *= r
                 } else if match("/") {

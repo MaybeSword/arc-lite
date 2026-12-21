@@ -5,6 +5,7 @@ final class CalculatorTests: XCTestCase {
     private func value(_ s: String) -> Double? { Calculator.evaluate(s) }
 
     func testArithmeticAndPrecedence() {
+        XCTAssertEqual(value("2x3"), 6)
         XCTAssertEqual(value("2+3*4"), 14)
         XCTAssertEqual(value("(2+3)*4"), 20)
         XCTAssertEqual(value("10 / 4"), 2.5)
