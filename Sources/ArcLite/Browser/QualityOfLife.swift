@@ -59,7 +59,7 @@ extension BrowserController {
             showNotice("Copied \(md)")
         case "duplicate-tab":
             guard let t = tab, let u = t.url else { return true }
-            let sp = spaces.first { $0.allTabs.contains { $0 === t } } ?? activeSpace
+            let sp = spaceOf(t) ?? activeSpace
             let copy = openTab(url: u, in: sp)
             if let state = t.webView?.interactionState, let w = copy.webView { w.interactionState = state }
         case "clear-today": clearToday()
@@ -68,7 +68,8 @@ extension BrowserController {
             let others = activeSpace.today.filter { $0 !== t && $0 !== current.splitTab }
             guard !others.isEmpty else { showNotice("No other tabs in Today"); return true }
             for o in others { close(o) }
-            showNotice("Closed \(others.count) tab\(others.count == 1 ? "" : "s") (they’re in the archive)")
+            let n = "\(others.count) tab\(others.count == 1 ? "" : "s")"
+            showNotice(activeSpace.isPrivate ? "Closed \(n)" : "Closed \(n) (they’re in the archive)")
         case "mute-tab":
             guard let t = tab else { return true }
             setMuted(t, !t.muted)

@@ -20,6 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let browser = BrowserController()
         self.browser = browser
         browser.showWindow()
+        if CLI.newPrivateWindow { browser.newPrivateWindow() }
+        if let delay = CLI.privateWindowCloseDelay {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.browser?.closeAllPrivateWindows() }
+        }
         for u in CLI.urlsToOpen() + pendingURLs { browser.openTab(url: u) }
         pendingURLs = []
         browser.importPinnedFromSync()
@@ -131,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         ])
         let closeWindow = item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
         sub("File", [
-            act("New Tab", "new-tab"), act("New Window", "new-window"), act("Open Location…", "focus-address"), .separator(),
+            act("New Tab", "new-tab"), act("New Window", "new-window"), act("New Private Window", "new-private-window"), act("Open Location…", "focus-address"), .separator(),
             act("Close Tab", "close-tab"), closeWindow, act("Reopen Closed Tab", "reopen-closed-tab"), act("Reopen Closed Window", "reopen-closed-window"), .separator(), act("Full-Page Screenshot", "full-page-screenshot"), act("Print…", "print"), act("Downloads", "downloads"),
         ])
         sub("Edit", [

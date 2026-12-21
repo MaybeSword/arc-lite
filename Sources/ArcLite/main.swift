@@ -26,6 +26,15 @@ if let i = args.firstIndex(of: "--open-external"), i + 1 < args.count {
     CLI.externalURL = URL(string: args[i + 1])
     args.removeSubrange(i...(i + 1))
 }
+// Hidden debug flag: opens a Private window at launch (Private window checks).
+if args.contains("--new-private-window") {
+    CLI.newPrivateWindow = true
+    args.removeAll { $0 == "--new-private-window" }
+}
+if let i = args.firstIndex(of: "--close-private-after"), i + 1 < args.count, let s = TimeInterval(args[i + 1]) {
+    CLI.privateWindowCloseDelay = s
+    args.removeSubrange(i...(i + 1))
+}
 if let code = CLI.run(args) { exit(code) }
 
 let app = NSApplication.shared

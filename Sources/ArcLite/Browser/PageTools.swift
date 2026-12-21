@@ -308,7 +308,7 @@ extension BrowserController {
         }
         n.focus = { [weak self] wv in
             guard let self else { return }
-            if let t = self.spaces.lazy.flatMap(\.allTabs).first(where: { $0.webView === wv }) { self.select(t) }
+            if let t = self.allSpaces.lazy.flatMap(\.allTabs).first(where: { $0.webView === wv }) { self.select(t) }
             (wv.window ?? self.window).makeKeyAndOrderFront(nil)
         }
     }

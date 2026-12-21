@@ -5,7 +5,7 @@ import AppKit
 enum SpaceIcon {
     /// Icons offered for Spaces, in the order the docs list them.
     static let names = ["house", "briefcase", "flask", "book", "code", "star", "heart", "music",
-                        "leaf", "coffee", "camera", "globe", "dot"]
+                        "leaf", "coffee", "camera", "globe", "lock", "dot"]
 
     private static let fromEmoji: [String: String] = [
         "\u{1F3E0}": "house", "\u{1F3E1}": "house", "\u{1F3D8}": "house",

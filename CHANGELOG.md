@@ -7,6 +7,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ### Added
 - Memory budget (`memory-budget`, e.g. `2GB`, `0` = off): when total memory goes over it, least recently used non-pinned background tabs are unloaded until it's back under budget.
 - Clear Today (⌘K or Tabs ▸ Clear Today) archives Today tabs in the current Space.
+- Private window (⇧⌘N, File ▸ New Private Window): a window of its own with a non-persistent `WKWebsiteDataStore`; its pages leave no history, archive entry or saved session behind, and closing it destroys its tabs and store.
 - Full-Page Screenshot saves a PNG to Downloads. Hold ⌥ to copy it instead.
 - **Open anyway** in the blocked pop-up notice opens the link in a new tab.
 - Discarded tabs return to your reading position even when WebKit misses the scroll offset (`tab-discard-keep-history`).

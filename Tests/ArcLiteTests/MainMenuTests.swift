@@ -47,6 +47,7 @@ final class MainMenuTests: XCTestCase {
         }
         try check("File", "New Tab", "t", .command)
         try check("File", "New Window", "n", .command)
+        try check("File", "New Private Window", "n", [.command, .shift])
         try check("File", "Close Tab", "w", .command)
         try check("File", "Close Window", "w", [.command, .shift])
         try check("File", "Reopen Closed Tab", "t", [.command, .shift])

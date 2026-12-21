@@ -7,6 +7,10 @@ enum CLI {
     static var commandBarText: String?
     /// --open-external URL (hidden, for UI checks): opened after launch as if another app sent it.
     static var externalURL: URL?
+    /// --new-private-window (hidden, for Private window checks): opens a Private window at launch.
+    static var newPrivateWindow = false
+    /// --close-private-after SECONDS (hidden, for Private window checks): closes Private windows then.
+    static var privateWindowCloseDelay: TimeInterval?
 
     static func urlsToOpen() -> [URL] {
         guard let f = openURLsFile, let text = try? String(contentsOf: f, encoding: .utf8) else { return [] }
