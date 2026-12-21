@@ -132,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let closeWindow = item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
         sub("File", [
             act("New Tab", "new-tab"), act("New Window", "new-window"), act("Open Location…", "focus-address"), .separator(),
-            act("Close Tab", "close-tab"), closeWindow, act("Reopen Closed Tab", "reopen-closed-tab"), act("Reopen Closed Window", "reopen-closed-window"), .separator(), act("Print…", "print"), act("Downloads", "downloads"),
+            act("Close Tab", "close-tab"), closeWindow, act("Reopen Closed Tab", "reopen-closed-tab"), act("Reopen Closed Window", "reopen-closed-window"), .separator(), act("Full-Page Screenshot", "full-page-screenshot"), act("Print…", "print"), act("Downloads", "downloads"),
         ])
         sub("Edit", [
             item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
