@@ -258,6 +258,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             Log.write("spaces: \(from) renamed to \(to)")
             history.renameSpace(from: from, to: to)
             archive.renameSpace(from: from, to: to)
+            FavoritesStore.shared.renameSpace(from: from, to: to)
             for i in closedTabs.indices where closedTabs[i].space == from { closedTabs[i].space = to }
             for i in closedWindows.indices where closedWindows[i].space == from { closedWindows[i].space = to }
             if let s = old.removeValue(forKey: from) { old[to] = s }

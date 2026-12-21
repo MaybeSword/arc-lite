@@ -83,17 +83,18 @@ final class FavoritesStore {
     }
 
     /// Imports Arc's favourites (the tabs inside an ArcImport "Favorites" folder) into a Space's grid,
-    /// in order, skipping any already there (matched by Arc id, else URL, so a reimport adds nothing).
+    /// in order, skipping any already there (matched by Arc id or URL, so a reimport adds nothing).
     /// Returns the number added.
     @discardableResult
     func importArcFavorites(_ tabs: [ArcImport.PinnedTab], into space: String) -> Int {
         var list = bySpace[space] ?? []
-        let ids = Set(list.compactMap(\.arcID))
-        let urls = Set(list.map(\.url))
+        var ids = Set(list.compactMap(\.arcID))
+        var urls = Set(list.map(\.url))
         var added = 0
         for t in tabs {
-            if let id = t.arcID { if ids.contains(id) { continue } }
-            else if urls.contains(t.url) { continue }
+            if let id = t.arcID, ids.contains(id) { continue }
+            guard urls.insert(t.url).inserted else { continue }
+            if let id = t.arcID { ids.insert(id) }
             list.append(Favorite(title: t.title, url: t.url, arcID: t.arcID))
             added += 1
         }

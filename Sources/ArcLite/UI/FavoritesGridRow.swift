@@ -85,6 +85,11 @@ final class FavoriteIconButton: NSView {
         layer?.backgroundColor = hovering ? NSColor(white: 0.5, alpha: 0.14).cgColor : nil
     }
 
+    // Keep clicks and context menus on the button even over its image view.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
     override var mouseDownCanMoveWindow: Bool { false }

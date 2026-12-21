@@ -78,7 +78,10 @@ final class FavoritesTests: XCTestCase {
         let imported: [ArcImport.PinnedTab] = [
             .init(title: "A dup by id", url: u("https://a.com/different"), arcID: "id-a"),
             .init(title: "B dup by url", url: u("https://b.com")),
+            .init(title: "B imported", url: u("https://b.com"), arcID: "id-b"),
             .init(title: "C new", url: u("https://c.com"), arcID: "id-c"),
+            .init(title: "C repeated", url: u("https://c.com")),
+            .init(title: "C moved", url: u("https://c.com/new"), arcID: "id-c"),
         ]
         let added = store.importArcFavorites(imported, into: "Personal")
         XCTAssertEqual(added, 1)

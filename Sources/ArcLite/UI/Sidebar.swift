@@ -205,7 +205,7 @@ final class SidebarView: NSView {
             return r
         }
         var views: [NSView] = []
-        let favorites = FavoritesStore.shared.favorites(for: space.spec.name)
+        let favorites = space.isPrivate ? [] : FavoritesStore.shared.favorites(for: space.spec.name)
         if favorites.isEmpty {
             favoritesRow = nil
         } else {
