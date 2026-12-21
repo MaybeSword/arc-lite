@@ -57,6 +57,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     let locationAccess = LocationAccess()
     /// Site permissions, per-host zoom, find and web notifications (PageTools.swift).
     let pageTools = PageToolsState(directory: SavedState.directory)
+    /// Background page watches (PageWatch.swift).
+    let pageWatch = PageWatchService()
 
     /// Peek web views and the Space whose cookies they use.
     var peekSpaces: [ObjectIdentifier: Space] = [:]
@@ -87,6 +89,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         contentBlocker.notify = { [weak self] msg in self?.showNotice(msg) }
         contentBlocker.onChange = { [weak self] in self?.applyContentRules() }
         wirePageTools()
+        pageWatch.attach(self)
         wallpaper.onPalette = { [weak self] _ in self?.applyTheme() }
 
         ConfigManager.shared.notify = { [weak self] msg in self?.showNotice(msg) }
@@ -307,6 +310,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     func perform(_ action: String) {
         if performPageTool(action) { return }
+        if performPageWatch(action) { return }
         if performQualityOfLife(action) { return }
         let wv = activeTab?.webView
         switch action {
@@ -466,6 +470,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if self.syncFolder == nil { self.setUpICloudSync() } else { self.importPinnedFromSync(); self.exportPinnedForSync() }
         })
         out += siteTweakCommands()
+        out += pageWatchCommands()
         for (i, s) in spaces.enumerated() where i != activeSpaceIndex && !activeSpace.isPrivate {
             out.append(.init(title: "Switch to \(s.spec.name)", subtitle: "", icon: SpaceIcon.isIcon(s.spec.icon) ? s.spec.icon : "spaces") { [weak self] in self?.switchSpace(to: i) })
         }
