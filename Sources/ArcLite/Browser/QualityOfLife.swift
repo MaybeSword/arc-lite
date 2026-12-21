@@ -99,6 +99,7 @@ extension BrowserController {
     func setMuted(_ t: Tab, _ muted: Bool) {
         t.muted = muted
         if let w = t.webView { Self.applyMute(muted, to: w) }
+        refreshMiniPlayer()
         rebuildSidebars()
     }
 
@@ -271,6 +272,9 @@ extension BrowserController {
 
     func qualityOfLifeCommands() -> [CommandBar.Item] {
         var out: [CommandBar.Item] = []
+        if !activeSpace.isPrivate {
+            out.append(.init(title: "Tidy Tabs", subtitle: "Group Today tabs into pinned folders by topic", icon: "folder") { [weak self] in self?.tidyTabs() })
+        }
         out.append(.init(title: "Clear Today", subtitle: "Archive Today tabs in this Space", icon: "close") { [weak self] in self?.perform("clear-today") })
         guard let t = activeTab else { return out }
         out.append(.init(title: "Copy Link as Markdown", subtitle: "[Title](url)", icon: "link") { [weak self] in self?.perform("copy-markdown") })

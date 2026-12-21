@@ -125,6 +125,9 @@ enum Schema {
         OptionDef(key: "notice-duration", kind: .duration, defaults: ["6s"],
                   description: "How long the small notice at the bottom of the window stays.",
                   category: "General"),
+        OptionDef(key: "mini-player", kind: .bool, defaults: ["true"],
+                  description: "Show a mini-player in the sidebar when a tab plays audio in the background (title, play/pause, close), and let the system media keys control it.",
+                  category: "General"),
 
         // Theme
         OptionDef(key: "theme", kind: .string, defaults: ["wallpaper"],
@@ -231,6 +234,9 @@ enum Schema {
         OptionDef(key: "tab-freeze-timeout", kind: .duration, defaults: ["15m"],
                   description: "Background tabs unused this long are paused: media stops and animations freeze. Saves CPU, not memory. 0 = never.",
                   category: "Tabs"),
+        OptionDef(key: "battery-freeze-after", kind: .duration, defaults: ["0"],
+                  description: "On battery power, freeze background tabs unused this long instead of tab-freeze-timeout. 0 = off (keep using tab-freeze-timeout).",
+                  category: "Tabs"),
         OptionDef(key: "tab-discard-timeout", kind: .duration, defaults: ["30m"],
                   description: "Background tabs unused this long are unloaded from memory and reload when you select them (Settings calls this suspending). Tabs playing sound or using the camera or microphone are never suspended. 0 = never.",
                   category: "Tabs"),
@@ -289,6 +295,9 @@ enum Schema {
         OptionDef(key: "command-bar-history-results", kind: .int(0...30), defaults: ["4"],
                   description: "Most history and archive rows the command bar mixes in while you type. \"history:\" or \"archive:\" in front of the query lists only those.",
                   category: "History"),
+        OptionDef(key: "page-index-max-mb", kind: .int(0...100_000), defaults: ["200"],
+                  description: "Maximum MB of page content in the on-device full-text index, excluding SQLite overhead. With history enabled and a positive history limit, eligible pages are saved as reader text and HTML. The oldest pages are dropped first. 0 disables the index. Clear History removes saved copies. Private windows are skipped.",
+                  category: "History"),
 
         // Privacy
         OptionDef(key: "content-blocking", kind: .bool, defaults: ["true"],
@@ -333,6 +342,10 @@ enum Schema {
         OptionDef(key: "tiktok-block-scrolling", kind: .bool, defaults: ["true"],
                   description: "Block TikTok's For You, Following and Explore feeds and scrolling to the next video. A link to one video still opens.",
                   category: "Sites"),
+        OptionDef(key: "site", kind: .custom("domain: space=name, reader, mute, dark, nojs, block=HH-HH", SiteRules.validate),
+                  defaults: [],
+                  description: "Rules for one site (subdomains included). space sends tabs there by default; reader turns on Reader Mode; mute mutes the tab; dark forces a dark-mode filter; nojs turns off JavaScript; block=HH-HH blocks the page during those local hours (wraps past midnight, e.g. 22-6). Repeat for more sites; a later line for the same site overrides an earlier one.",
+                  category: "Sites", repeatable: true),
 
         // Safety
         OptionDef(key: "https-first", kind: .bool, defaults: ["true"],

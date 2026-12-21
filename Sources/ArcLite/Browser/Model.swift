@@ -64,10 +64,17 @@ final class Tab {
     var volume: Double = 1
     /// Page muted (mute-tab). Not saved.
     var muted = false
+    /// Set from a `site = domain: reader` rule when the tab is created; cleared once Reader Mode has
+    /// been turned on for its first load. Not saved.
+    var wantsReaderMode = false
     /// When the current web view was created (lifecycle counts it as use).
     var loadedAt: Date?
     /// Frame ids currently playing audible media (see MediaTracker).
     var playingFrames: Set<String> = []
+    /// Every frame that reported playing since the web view loaded, so play/pause can reach it.
+    var mediaFrames: [String: WKFrameInfo] = [:]
+    /// When the tab last started playing audible media (see MiniPlayer).
+    var playingSince: Date?
     /// Frame ids reporting typed input not yet sent (see MediaTracker).
     var dirtyFrames: Set<String> = []
     /// WKWebView.interactionState saved at discard (back/forward list, scroll position) and the URL it

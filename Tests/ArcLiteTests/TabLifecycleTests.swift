@@ -177,6 +177,64 @@ final class TabLifecycleTests: XCTestCase {
         XCTAssertEqual(L.excludingSleep(used, sleptAt: woke, wokeAt: slept), used)
     }
 
+    func testBatteryFreezeAfterOverridesFreezeThresholdOnlyOnBattery() {
+        var p = policy
+        p.batteryFreezeAfter = 2 * 60
+        XCTAssertEqual(p.freezeThreshold(onBattery: false), 15 * 60)
+        XCTAssertEqual(p.freezeThreshold(onBattery: true), 2 * 60)
+        // 3 minutes idle: on battery it freezes early; on AC it is still under the normal timeout.
+        let t = tab(idle: 3 * 60)
+        XCTAssertEqual(L.action(for: t, now: now, policy: p), .none)
+        XCTAssertEqual(L.action(for: t, now: now, policy: p, onBattery: true), .freeze)
+        // Normal threshold still applies when not on battery.
+        XCTAssertEqual(L.action(for: tab(idle: 16 * 60), now: now, policy: p), .freeze)
+        XCTAssertEqual(L.action(for: tab(idle: 16 * 60), now: now, policy: p, onBattery: true), .freeze)
+    }
+
+    func testBatteryFreezeAfterZeroIsOff() {
+        var p = policy
+        p.batteryFreezeAfter = 0
+        XCTAssertEqual(p.freezeThreshold(onBattery: true), p.freezeAfter)
+        XCTAssertEqual(L.action(for: tab(idle: 3 * 60), now: now, policy: p, onBattery: true), .none)
+        XCTAssertEqual(L.action(for: tab(idle: 16 * 60), now: now, policy: p, onBattery: true), .freeze)
+    }
+
+    func testBatteryFreezeAfterLeavesDiscardArchiveAndProtectionsAlone() {
+        var p = policy
+        p.batteryFreezeAfter = 60
+        // Discard and archive still use their own thresholds (60m, 12h).
+        XCTAssertEqual(L.action(for: tab(idle: 61 * 60), now: now, policy: p, onBattery: true), .discard)
+        XCTAssertEqual(L.action(for: tab(idle: 13 * 3600), now: now, policy: p, onBattery: true), .archive)
+        // Active, busy, excluded and already frozen tabs are not frozen again.
+        let battery = true
+        XCTAssertEqual(L.action(for: tab(idle: 3 * 60) { $0.isActive = true }, now: now, policy: p, onBattery: battery), .none)
+        XCTAssertEqual(L.action(for: tab(idle: 3 * 60) { $0.playingMedia = true }, now: now, policy: p, onBattery: battery), .none)
+        XCTAssertEqual(L.action(for: tab(idle: 3 * 60) { $0.capturing = true }, now: now, policy: p, onBattery: battery), .none)
+        XCTAssertEqual(L.action(for: tab(idle: 3 * 60) { $0.unsavedInput = true }, now: now, policy: p, onBattery: battery), .none)
+        XCTAssertEqual(L.action(for: tab(idle: 3 * 60) { $0.frozen = true }, now: now, policy: p, onBattery: battery), .none)
+        var excluded = p
+        excluded.exclude = ["example.com"]
+        XCTAssertEqual(L.action(for: tab(idle: 3 * 60), now: now, policy: excluded, onBattery: battery), .none)
+    }
+
+    func testBatteryFreezeAfterReplacesThresholdEvenIfLonger() {
+        var p = policy
+        p.batteryFreezeAfter = 30 * 60
+        XCTAssertEqual(p.freezeThreshold(onBattery: true), 30 * 60)
+        XCTAssertEqual(L.action(for: tab(idle: 16 * 60), now: now, policy: p, onBattery: true), .none)
+        XCTAssertEqual(L.action(for: tab(idle: 31 * 60), now: now, policy: p, onBattery: true), .freeze)
+    }
+
+    func testDecideHonorsBatteryState() {
+        var p = policy
+        p.batteryFreezeAfter = 60
+        let recent = tab(idle: 120), older = tab(idle: 180)
+        XCTAssertEqual(L.decide([recent, older], now: now, policy: p).map(\.0), [])
+        let onBattery = L.decide([recent, older], now: now, policy: p, onBattery: true)
+        XCTAssertEqual(onBattery.map(\.0), [recent.id, older.id])
+        XCTAssertEqual(onBattery.map(\.1), [.freeze, .freeze])
+    }
+
     func testPolicyFromConfigDefaults() {
         let p = L.Policy(config: .defaults)
         XCTAssertEqual(p.freezeAfter, 15 * 60)
@@ -184,6 +242,7 @@ final class TabLifecycleTests: XCTestCase {
         XCTAssertEqual(p.archiveAfter, 12 * 3600)
         XCTAssertEqual(p.pressureKeep, 2)
         XCTAssertFalse(p.suspendPinned)
+        XCTAssertEqual(p.batteryFreezeAfter, 0)
         XCTAssertTrue(Config.defaults.bool("tab-discard-on-memory-pressure"))
         XCTAssertEqual(Config.defaults.duration("tab-lifecycle-interval"), 30)
     }

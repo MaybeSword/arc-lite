@@ -6,6 +6,9 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 
 ### Added
 - Page Watch: **Watch This Page** in the command bar checks a CSS selector (or the whole page text) every few minutes in the background and posts a macOS notification when it changes. Watches are saved between launches (`page-watch-interval`).
+- Battery-aware freezing (`battery-freeze-after`, off by default): while running on battery power, background tabs freeze after the given idle time instead of `tab-freeze-timeout`, pausing media and animations sooner to save energy.
+- Tidy Tabs (⌘K) suggests topic folders on device. Review the groups and pin related Today tabs in one click.
+- On-device page index (`page-index-max-mb`, default 200, `0` = off): reader-mode text and a saved reader copy (text and HTML) of eligible pages are kept when history recording is enabled in SQLite FTS5 through the system libsqlite3; private windows are skipped and Clear History clears it.
 - Memory budget (`memory-budget`, e.g. `2GB`, `0` = off): when total memory goes over it, least recently used non-pinned background tabs are unloaded until it's back under budget.
 - Clear Today (⌘K or Tabs ▸ Clear Today) archives Today tabs in the current Space.
 - Private window (⇧⌘N, File ▸ New Private Window): a window of its own with a non-persistent `WKWebsiteDataStore`; its pages leave no history, archive entry or saved session behind, and closing it destroys its tabs and store.
@@ -15,6 +18,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 - Little Arc: links from other apps open in a small window of their own; ⌘O or **Open in ArcLite** keeps one as a tab (`external-links`).
 - Split view: two tabs side by side (⌥⌘\, View ▸ Split View, or Open in Split View on a tab). Moving between the two keeps the split; any other tab ends it.
 - Mute a tab (⇧⌘M, or the speaker that appears on tabs playing sound).
+- Mini-player: a tab playing audio in the background shows its title in the sidebar with play/pause and close, and the system media keys control it (`mini-player`).
 - Picture in picture for any video (⇧⌘P).
 - Link hints: press F on a page (not while typing in a field) to label every link with letters; type a label to click it, hold Shift to open it in a background tab. Turn off with `link-hints-enabled = false`.
 - Tracking parameters (utm_*, fbclid, gclid, YouTube and Spotify si, ...) are removed from links before they load and from copied URLs (`clean-links`).
@@ -37,6 +41,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 - Import from Arc can bring over each profile's bookmarks as a Bookmarks folder.
 - HTTPS-first navigation (`https-first`, on by default on macOS 15.2+), with phishing and malware warnings and HTTPS upgrades for known hosts set explicitly.
 - Import from Arc can now bring over sign-in cookies (only sites visited in the last 180 days, without tracker, ad, expired or embedded third-party cookies), saved passwords and addresses, per Arc profile.
+- Per-site rules (`site = domain: space=name, reader, mute, dark, nojs, block=HH-HH`): send a site's tabs to a Space, default Reader Mode, mute, a dark-mode filter, turn off JavaScript, and block the site during focus hours.
 - **Passwords → Fill Address** fills a form's empty name, contact and address fields from a saved address.
 - Arc migration: Favorites, history, Keychain logins, downloads list, tab renaming, closed-tab restore after restart.
 - Documentation for users and forks: usage guide, Arc comparison, security policy, forking guide.

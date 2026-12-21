@@ -53,12 +53,21 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private let separateCookies: Bool
     let history = HistoryStore(file: SavedState.directory.appendingPathComponent("history.json"))
     let archive = ArchiveStore(file: SavedState.directory.appendingPathComponent("archive.json"))
+    /// On-device full-text index and saved reader copies of pages read (PageIndex.swift).
+    var pageIndexGeneration = UUID()
+    let pageIndex = PageIndex(file: SavedState.directory.appendingPathComponent("page-index.sqlite"),
+                              maxMB: ConfigManager.shared.config.int("page-index-max-mb"))
     private let contentBlocker = ContentBlocker(directory: SavedState.directory)
     let locationAccess = LocationAccess()
     /// Site permissions, per-host zoom, find and web notifications (PageTools.swift).
     let pageTools = PageToolsState(directory: SavedState.directory)
     /// Background page watches (PageWatch.swift).
     let pageWatch = PageWatchService()
+    /// The tab the sidebar mini-player shows and the media keys control (see MiniPlayer.swift).
+    var mediaState = MiniPlayer.State()
+    /// Tab whose pause was just requested; its late "playing" reports are ignored until it reports paused.
+    var pauseInFlight: UUID?
+    let mediaKeys = MediaKeys()
 
     /// Peek web views and the Space whose cookies they use.
     var peekSpaces: [ObjectIdentifier: Space] = [:]
@@ -91,6 +100,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         wirePageTools()
         pageWatch.attach(self)
         wallpaper.onPalette = { [weak self] _ in self?.applyTheme() }
+        wireMediaKeys()
 
         ConfigManager.shared.notify = { [weak self] msg in self?.showNotice(msg) }
         ConfigManager.shared.observe { [weak self] cfg, changed in self?.apply(config: cfg, changed: changed) }
@@ -114,6 +124,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             self?.saveNow()
             self?.history.saveNow(sync: true)
             self?.archive.save(sync: true)
+            self?.mediaKeys.clear()
         }
         DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main) { [weak self] _ in
             self?.applyTheme()
@@ -198,6 +209,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         history.recording = c.bool("history")
         history.maxEntries = c.int("history-max-entries")
         history.prune()
+        pageIndex.maxMB = c.int("page-index-max-mb")
         archive.maxEntries = c.int("archive-max-entries")
         archive.keep = c.duration("archive-keep")
         archive.prune()
@@ -209,6 +221,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 RemoteControl.shared.update(enabled: c.bool("remote-control"), port: c.int("remote-control-port"))
             }
         }
+        if changed.contains("mini-player") { applyMiniPlayerSetting() }
         if changed.contains(where: { $0.hasPrefix("space") }) { syncSpaces() }
         wallpaper.configure(interval: c.duration("wallpaper-poll-interval"), colors: c.int("wallpaper-palette-colors"),
                             enabled: c.string("theme") == "wallpaper")
@@ -418,7 +431,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 self?.closedTabs.removeAll()
                 self?.closedWindows.removeAll()
                 self?.scheduleSave()
-                self?.showNotice(self?.history.clear() == true ? "History cleared" : "Could not clear history on disk")
+                let cleared = self?.history.clear() == true
+                self?.pageIndexGeneration = UUID()
+                let indexCleared = self?.pageIndex.clear() == true
+                self?.showNotice(cleared && indexCleared ? "History cleared" : "Could not clear history on disk")
             },
             .init(title: "Clear Archive", subtitle: "\(archive.tabs.count) tab(s)", icon: "trash") { [weak self] in
                 self?.closedTabs.removeAll()
@@ -504,9 +520,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     @discardableResult
     func openTab(url: URL?, in space: Space? = nil, webView: WKWebView? = nil, select sel: Bool = true) -> Tab {
-        let sp = space ?? activeSpace
+        let sp = space ?? siteRuleSpace(for: url) ?? activeSpace
         if sel && commandBar.isOpen { commandBar.hide() }
         let tab = Tab(url: url)
+        applySiteRuleDefaults(to: tab, url: url)
         sp.today.append(tab)
         if let webView { attach(webView, to: tab) }
         if sel {
@@ -790,6 +807,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
         configurePageTools(cfg)
         installSiteTweaks(cfg)
+        installSiteRulesDarkFilter(cfg)
         installLinkHints(cfg)
         installRemoteFrames(cfg)
         // Without this the user agent has no "Version/… Safari/…" part and sites like Gmail call the
@@ -830,6 +848,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         tab.frozen = false
         tab.loadedAt = Date()
         tab.playingFrames = []
+        tab.mediaFrames = [:]
+        tab.playingSince = nil
         tab.dirtyFrames = []
         tab.observations = [
             w.observe(\.title, options: [.new]) { [weak self, weak tab] w, _ in
@@ -858,6 +878,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private func tabChanged(_ tab: Tab) {
         for w in windows where w.activeTab === tab { w.window.title = tab.displayTitle }
+        updateMediaKeys()
         rebuildSidebars()
         if let sp = spaceOf(tab), PrivateBrowsing.savesSession(isPrivate: sp.isPrivate) { scheduleSave() }
     }
@@ -878,7 +899,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
         tab.frozen = false
         tab.loadedAt = nil
         tab.playingFrames = []
+        tab.mediaFrames = [:]
+        tab.playingSince = nil
         tab.dirtyFrames = []
+        clearMedia(for: tab)
     }
 
     /// A popup shares its opener's controller, so only the last web view using it detaches it.
@@ -955,7 +979,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let snap = lifecycleSnapshot()
         let byID = Dictionary(snap.map { ($0.0.id, ($0.1, $0.2)) }, uniquingKeysWith: { a, _ in a })
         var changed = false
-        for (id, action) in TabLifecycle.decide(snap.map(\.0), now: Date(), policy: .init(config: config)) {
+        let onBattery = PowerSource.isOnBattery
+        for (id, action) in TabLifecycle.decide(snap.map(\.0), now: Date(), policy: .init(config: config), onBattery: onBattery) {
             guard let (t, s) = byID[id] else { continue }
             switch action {
             case .archive:
@@ -1496,10 +1521,7 @@ extension BrowserController: WKScriptMessageHandler {
         if m.name == TabLifecycle.Scroll.handler, m.frameInfo.isMainFrame { t.scroll.report(m.body) }
         guard m.name == MediaTracker.handlerName else { return }
         if let (frame, playing) = MediaTracker.parse(m.body) {
-            let was = t.playingFrames.isEmpty
-            if playing { t.playingFrames.insert(frame) } else { t.playingFrames.remove(frame) }
-            // The sidebar shows a speaker on tabs playing sound.
-            if was != t.playingFrames.isEmpty { rebuildSidebars() }
+            mediaReport(tab: t, frame: frame, playing: playing, frameInfo: m.frameInfo)
         } else if let (frame, dirty) = MediaTracker.parseDirty(m.body) {
             if dirty { t.dirtyFrames.insert(frame) } else { t.dirtyFrames.remove(frame) }
         }
@@ -1580,18 +1602,25 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             popup.window.title = webView.url?.host ?? "ArcLite"
             return
         }
-        if let sp = peekSpaces[ObjectIdentifier(webView)], PrivateBrowsing.recordsHistory(isPrivate: sp.isPrivate), config.bool("history"), let u = webView.url {
+        let peekSpace = peekSpaces[ObjectIdentifier(webView)]
+        if let sp = peekSpace, PrivateBrowsing.recordsHistory(isPrivate: sp.isPrivate), config.bool("history"), let u = webView.url {
             history.record(url: u, title: webView.title ?? "", space: sp.spec.name)
         }
-        guard let (t, s) = tab(for: webView) else { return }
+        guard let (t, s) = tab(for: webView) else {
+            if let sp = peekSpace { indexPageIfNeeded(webView, isPrivate: sp.isPrivate) }
+            return
+        }
         if PrivateBrowsing.recordsHistory(isPrivate: s.isPrivate), config.bool("history"), let u = webView.url {
             history.record(url: u, title: webView.title ?? t.title, space: s.spec.name)
         }
+        indexPageIfNeeded(webView, isPrivate: s.isPrivate)
         fetchFavicon(for: t)
         restoreVolume(t)
+        mediaNavigationFinished(t)
         if config.bool("tab-discard-keep-history") { t.scroll.restore(in: webView) }
         else { t.scroll = .init() }
         if t === activeTab { sidebar.updateAddress() }
+        applyReaderDefaultIfNeeded(t)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(webView, error) }
@@ -1654,11 +1683,21 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                 preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        let decisionHandler: (WKNavigationActionPolicy) -> Void = { decisionHandler($0, preferences) }
+        if navigationAction.targetFrame?.isMainFrame == true, let u = navigationAction.request.url, isBlockedByFocusHours(u) {
+            decisionHandler(.cancel)
+            showNotice("\(u.host ?? "This site") is blocked right now (focus hours).")
+            return
+        }
         if navigationAction.targetFrame?.isMainFrame == true, remoteBlocksNavigation(webView, to: navigationAction.request.url) {
             decisionHandler(.cancel); return
         }
         if navigationAction.shouldPerformDownload { decisionHandler(.download); return }
+        if navigationAction.targetFrame?.isMainFrame == true, siteRule(for: navigationAction.request.url)?.nojs == true {
+            preferences.allowsContentJavaScript = false
+        }
         // Tracking parameters (utm_*, fbclid, ...) come off before the page loads. A site that
         // redirects straight back to the tracked URL is let through, so this can never loop.
         if navigationAction.targetFrame?.isMainFrame == true, config.bool("clean-links"), navigationAction.request.httpMethod == "GET",

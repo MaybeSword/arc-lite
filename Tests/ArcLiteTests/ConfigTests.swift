@@ -59,6 +59,21 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(c.int("sidebar-width"), 260)
     }
 
+    func testBatteryFreezeAfterConfiguresPolicy() {
+        let (c, d) = load("battery-freeze-after = 3m\n")
+        XCTAssertTrue(d.isEmpty)
+        XCTAssertEqual(c.duration("battery-freeze-after"), 180)
+        let p = TabLifecycle.Policy(config: c)
+        XCTAssertEqual(p.batteryFreezeAfter, 180)
+        XCTAssertEqual(p.freezeAfter, 15 * 60)
+        XCTAssertEqual(p.discardAfter, 30 * 60)
+        let (off, _) = load("battery-freeze-after = 0\n")
+        XCTAssertEqual(TabLifecycle.Policy(config: off).batteryFreezeAfter, 0)
+        let (bad, diags) = load("battery-freeze-after = soon\n")
+        XCTAssertEqual(diags.count, 1)
+        XCTAssertEqual(TabLifecycle.Policy(config: bad).batteryFreezeAfter, 0)
+    }
+
     func testRepeatableReplaceAndAppend() {
         let (c, _) = load("space = A,#ff0000,\u{1F170}\u{FE0F}\nspace = B,auto,\u{1F171}\u{FE0F}\nkeybind = cmd+j=new-tab\n")
         XCTAssertEqual(c.all("space").count, 2)

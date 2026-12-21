@@ -47,7 +47,7 @@ Light or dark: `wallpaper-theme-mode = light|dark` forces it; `auto` uses the th
 
 Text readability always wins over color choice: any text color (including a manual `foreground-color` or an accent used for text) is lightened or darkened until it reaches `min-text-contrast` against the computed sidebar background.
 
-Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen or discarded. Pinned tabs are frozen and discarded like others but never archived.
+Tabs: `tab-freeze-exclude` beats both timeouts. On battery power `battery-freeze-after` (when set) replaces `tab-freeze-timeout` as the freeze threshold, so background tabs pause sooner; it never changes discarding or archiving. The active tab is never frozen or discarded. Pinned tabs are frozen and discarded like others but never archived.
 
 ## Options
 
@@ -65,6 +65,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `arc-import-path` | path | `~/Library/Application Support/Arc/StorableSidebar.json` | Arc sidebar file read by the import-arc command (Spaces and pinned tabs). |
 | `log-file` | path | `~/Library/Logs/ArcLite/arclite.log` | Where config problems and other notices are logged. Relative paths are relative to the config folder. |
 | `notice-duration` | duration (e.g. 90s, 15m, 1h) | `6s` | How long the small notice at the bottom of the window stays. |
+| `mini-player` | bool | `true` | Show a mini-player in the sidebar when a tab plays audio in the background (title, play/pause, close), and let the system media keys control it. |
 
 ### Theme
 
@@ -124,6 +125,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `tab-freeze-timeout` | duration (e.g. 90s, 15m, 1h) | `15m` | Background tabs unused this long are paused: media stops and animations freeze. Saves CPU, not memory. 0 = never. |
+| `battery-freeze-after` | duration (e.g. 90s, 15m, 1h) | `0` | On battery power, freeze background tabs unused this long instead of tab-freeze-timeout. 0 = off (keep using tab-freeze-timeout). |
 | `tab-discard-timeout` | duration (e.g. 90s, 15m, 1h) | `30m` | Background tabs unused this long are unloaded from memory and reload when you select them (Settings calls this suspending). Tabs playing sound or using the camera or microphone are never suspended. 0 = never. |
 | `tab-discard-pinned` | bool | `false` | Pinned tabs can be frozen and discarded like other tabs. Off keeps them loaded. |
 | `tab-freeze-exclude` | string | *(unset)* | Domain never frozen or discarded (subdomains included). *Repeatable.* |
@@ -148,6 +150,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `archive-keep` | duration (e.g. 90s, 15m, 1h) | `30d` | How long closed and auto-archived Today tabs stay in the archive. 0 = forever. |
 | `archive-max-entries` | integer 0...50000 | `2000` | Most tabs the archive keeps. 0 turns the archive off. |
 | `command-bar-history-results` | integer 0...30 | `4` | Most history and archive rows the command bar mixes in while you type. "history:" or "archive:" in front of the query lists only those. |
+| `page-index-max-mb` | integer 0...100000 | `200` | Maximum MB of page content in the on-device full-text index, excluding SQLite overhead. With history enabled and a positive history limit, eligible pages are saved as reader text and HTML. The oldest pages are dropped first. 0 disables the index. Clear History removes saved copies. Private windows are skipped. |
 
 ### Privacy
 
@@ -171,6 +174,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `youtube-hide-comments` | bool | `false` | Hide comments under YouTube videos. |
 | `instagram-block-reels` | bool | `true` | Block Instagram Reels pages and hide links to them. Posts, stories and messages still work. |
 | `tiktok-block-scrolling` | bool | `true` | Block TikTok's For You, Following and Explore feeds and scrolling to the next video. A link to one video still opens. |
+| `site` | domain: space=name, reader, mute, dark, nojs, block=HH-HH | *(unset)* | Rules for one site (subdomains included). space sends tabs there by default; reader turns on Reader Mode; mute mutes the tab; dark forces a dark-mode filter; nojs turns off JavaScript; block=HH-HH blocks the page during those local hours (wraps past midnight, e.g. 22-6). Repeat for more sites; a later line for the same site overrides an earlier one. *Repeatable.* |
 
 ### Spaces
 
