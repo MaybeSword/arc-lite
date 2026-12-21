@@ -145,9 +145,10 @@ enum TabLifecycle {
         var freed: UInt64 = 0
         var victims: [UUID] = []
         for t in candidates {
-            if freed >= over { break }
             victims.append(t.id)
-            freed += max(t.bytes, 1)
+            let step = max(t.bytes, 1)
+            if step >= over - freed { break }
+            freed += step
         }
         return victims
     }

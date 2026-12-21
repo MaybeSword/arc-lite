@@ -37,11 +37,13 @@ enum ConfigValue {
         let s = v.lowercased().replacingOccurrences(of: " ", with: "")
         if s == "0" { return 0 }
         let units: [(String, Double)] = [("tb", 1e12), ("gb", 1e9), ("mb", 1e6), ("kb", 1e3), ("b", 1)]
-        for (suffix, scale) in units where s.hasSuffix(suffix) {
-            guard let n = Double(s.dropLast(suffix.count)), n.isFinite, n >= 0 else { return nil }
-            return UInt64(n * scale)
+        let parsed: Double?
+        if let (suffix, scale) = units.first(where: { s.hasSuffix($0.0) }) {
+            parsed = Double(s.dropLast(suffix.count)).map { $0 * scale }
+        } else {
+            parsed = Double(s)
         }
-        guard let n = Double(s), n.isFinite, n >= 0 else { return nil }
+        guard let n = parsed, n.isFinite, n >= 0, n < 0x1p64 else { return nil }
         return UInt64(n)
     }
 

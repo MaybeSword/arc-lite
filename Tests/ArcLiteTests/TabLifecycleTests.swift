@@ -158,6 +158,13 @@ final class TabLifecycleTests: XCTestCase {
         XCTAssertEqual(L.budgetVictims([pinned, excluded, other], totalBytes: 3_000, policy: p), [other.id])
     }
 
+    func testBudgetVictimsHandlesLargeByteCountsWithoutOverflow() {
+        let huge = tab(idle: 500) { $0.bytes = UInt64.max }
+        let next = tab(idle: 300) { $0.bytes = UInt64.max }
+        let p = L.Policy(memoryBudget: 100)
+        XCTAssertEqual(L.budgetVictims([huge, next], totalBytes: 500, policy: p), [huge.id])
+    }
+
     func testSleepDoesNotCountAsIdle() {
         let slept = now.addingTimeInterval(-3600), woke = now
         // Used 10 minutes before sleeping: after an hour asleep it's still 10 minutes idle.
