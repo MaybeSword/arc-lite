@@ -165,7 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         sub("Tabs", [
             act("Next Tab", "next-tab"), act("Previous Tab", "previous-tab"), act("Last Tab", "last-tab"), .separator(),
             act("Pin or Unpin Tab", "pin-tab"), act("New Folder", "new-folder"), .separator(),
-            act("Duplicate Tab", "duplicate-tab"), act("Close Other Tabs", "close-other-tabs"), .separator(),
+            act("Duplicate Tab", "duplicate-tab"), act("Close Other Tabs", "close-other-tabs"), act("Clear Today", "clear-today"), .separator(),
             act("Next Space", "next-space"), act("Previous Space", "previous-space"),
         ])
         sub("Window", [

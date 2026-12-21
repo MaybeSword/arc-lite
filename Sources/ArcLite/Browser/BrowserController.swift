@@ -557,7 +557,14 @@ final class BrowserController: NSObject, NSWindowDelegate {
         finishClose(tab, remember: remember)
     }
 
-    private func finishClose(_ tab: Tab, remember: Bool) {
+    func finishClearingToday(_ tabs: [Tab], in space: Space) {
+        // Refresh once so intermediate selections don't load tabs about to close.
+        for tab in tabs { finishClose(tab, remember: true, refresh: false) }
+        refreshWindows(showing: space)
+        scheduleSave()
+    }
+
+    private func finishClose(_ tab: Tab, remember: Bool, refresh: Bool = true) {
         guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
         let mode = config.string("close-tab-selects")
         let next = Self.tabAfterClosing(tab, order: sp.pinned + sp.today.reversed(), mode: mode)
@@ -578,6 +585,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             destroy(tab)
             replaceSelection(of: tab, in: sp, with: next?.id)
         }
+        guard refresh else { return }
         refreshWindows(showing: sp)
         scheduleSave()
     }

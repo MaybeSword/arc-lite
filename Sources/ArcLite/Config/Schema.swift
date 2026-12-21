@@ -77,7 +77,7 @@ enum Schema {
         "zoom-in", "zoom-out", "zoom-reset", "copy-url", "import-arc", "fill-address", "stop-remote-control", "find",
         "find-next", "find-previous", "print", "web-inspector", "view-source",
         "volume-up", "volume-down", "volume-reset",
-        "copy-markdown", "duplicate-tab", "close-other-tabs", "mute-tab", "picture-in-picture", "reader-mode",
+        "copy-markdown", "duplicate-tab", "close-other-tabs", "clear-today", "mute-tab", "picture-in-picture", "reader-mode",
         "translate-page", "split-view", "keep-little-window",
         "downloads", "new-window", "new-folder", "reopen-closed-window",
         "unbind",
