@@ -127,6 +127,10 @@ final class MiniPlayerRow: NSView {
     override func mouseExited(with event: NSEvent) { hovering = false }
     override func mouseDown(with event: NSEvent) {
         guard let tab else { return }
+        if let i = browser.spaces.firstIndex(where: { $0.allTabs.contains { $0 === tab } }), i != host.spaceIndex {
+            host.setSelected(tab.id, in: browser.spaces[i])
+            browser.switchSpace(to: i, in: host)
+        }
         browser.select(tab, in: host)
     }
     override var mouseDownCanMoveWindow: Bool { false }

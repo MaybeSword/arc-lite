@@ -141,15 +141,21 @@ extension BrowserController {
             t.playingFrames.remove(frame)
             if t.playingFrames.isEmpty && pauseInFlight == t.id { pauseInFlight = nil }
         }
-        if was != t.playingFrames.isEmpty || mediaState.current == t.id { refreshMiniPlayer() }
+        let toggled = was != t.playingFrames.isEmpty
+        if toggled || mediaState.current == t.id {
+            let old = mediaState
+            refreshMiniPlayer()
+            // Keep the sidebar speaker icon in step even when the chosen mini-player tab didn't change.
+            if toggled && mediaState == old { rebuildSidebars() }
+        }
     }
 
-    /// A tab's web view went away (closed, discarded, moved): stop showing or controlling it.
+    /// A tab's web view went away (closed, discarded, moved): stop showing or controlling it,
+    /// and fall back to another playing tab if one exists.
     func clearMedia(for t: Tab) {
+        if pauseInFlight == t.id { pauseInFlight = nil }
         guard mediaState.current == t.id else { return }
-        pauseInFlight = nil
-        mediaState = MiniPlayer.State()
-        updateMediaKeys()
+        refreshMiniPlayer()
     }
 
     /// The chosen tab loaded a new page: a pause from the mini-player no longer applies to it.
@@ -199,26 +205,26 @@ extension BrowserController {
 
     /// Pauses every frame of the tab (WebKit pauses all media, then the frame helpers as a fallback).
     private func pauseMedia(_ t: Tab) {
-        pauseInFlight = t.id
+        let w = t.webView
+        pauseInFlight = w == nil ? nil : t.id
         mediaState = MiniPlayer.State(current: t.id, paused: true)
         Log.write("mini-player: paused \(t.displayTitle) (\(t.url?.host ?? "?"))")
         updateMediaKeys()
         rebuildSidebars()
-        guard let w = t.webView else { return }
+        guard let w else { return }
         w.pauseAllMediaPlayback()
         for f in t.mediaFrames.values { w.evaluateJavaScript(Self.mediaControlPause, in: f, in: .page, completionHandler: nil) }
         w.evaluateJavaScript(Self.mediaControlPause, in: nil, in: .page, completionHandler: nil)
         // If no report comes back (the media went away meanwhile), let the state settle from the tabs.
-        let id = t.id
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            guard let self, self.pauseInFlight == id else { return }
-            self.pauseInFlight = nil
-            self.refreshMiniPlayer()
-        }
+        schedulePauseTimeout(for: t.id)
     }
 
     /// Resumes the media that was playing, in the main frame and in every frame that reported playing.
     private func resumeMedia(_ t: Tab) {
+        if pauseInFlight == t.id {
+            pauseInFlight = nil
+            refreshMiniPlayer()
+        }
         if t.frozen, let sp = spaces.first(where: { $0.allTabs.contains { $0 === t } }) { ensureLoaded(t, in: sp) }
         guard let w = t.webView else { return }
         for f in t.mediaFrames.values { w.evaluateJavaScript(Self.mediaControlPlay, in: f, in: .page, completionHandler: nil) }
@@ -228,14 +234,24 @@ extension BrowserController {
     /// Stops playback and forgets the chosen tab (the close button and the stop media key).
     private func stopMedia() {
         guard let t = mediaTab(mediaState.current) else { return }
-        pauseInFlight = nil
+        let w = t.webView
+        pauseInFlight = w == nil ? nil : t.id
         mediaState = MiniPlayer.State()
         Log.write("mini-player: stopped \(t.displayTitle)")
         updateMediaKeys()
         rebuildSidebars()
-        guard let w = t.webView else { return }
+        guard let w else { return }
         w.pauseAllMediaPlayback()
         for f in t.mediaFrames.values { w.evaluateJavaScript(Self.mediaControlPause, in: f, in: .page, completionHandler: nil) }
         w.evaluateJavaScript(Self.mediaControlPause, in: nil, in: .page, completionHandler: nil)
+        schedulePauseTimeout(for: t.id)
+    }
+
+    private func schedulePauseTimeout(for id: UUID) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, self.pauseInFlight == id else { return }
+            self.pauseInFlight = nil
+            self.refreshMiniPlayer()
+        }
     }
 }
