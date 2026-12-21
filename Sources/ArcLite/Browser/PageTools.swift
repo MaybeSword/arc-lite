@@ -292,6 +292,7 @@ extension BrowserController {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         pageTools.notifications.didCommit(webView)
         applySavedZoom(webView)
+        tab(for: webView)?.0.scroll.didCommit()
     }
 }
 

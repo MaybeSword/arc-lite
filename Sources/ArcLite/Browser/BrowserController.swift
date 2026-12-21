@@ -1470,10 +1470,6 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         } else if let w = windows.first(where: { $0.peek?.webView === webView }) { closePeek(in: w) }
     }
 
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        tab(for: webView)?.0.scroll.didCommit()
-    }
-
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let popup = popupWindows[ObjectIdentifier(webView)] {
             popup.window.title = webView.url?.host ?? "ArcLite"
