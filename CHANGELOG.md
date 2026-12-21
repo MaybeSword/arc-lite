@@ -5,6 +5,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- Tidy Tabs (⌘K) suggests topic folders on device. Review the groups and pin related Today tabs in one click.
 - Memory budget (`memory-budget`, e.g. `2GB`, `0` = off): when total memory goes over it, least recently used non-pinned background tabs are unloaded until it's back under budget.
 - Clear Today (⌘K or Tabs ▸ Clear Today) archives Today tabs in the current Space.
 - Private window (⇧⌘N, File ▸ New Private Window): a window of its own with a non-persistent `WKWebsiteDataStore`; its pages leave no history, archive entry or saved session behind, and closing it destroys its tabs and store.
