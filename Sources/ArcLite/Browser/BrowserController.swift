@@ -432,6 +432,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         if let t = activeTab {
             out.append(.init(title: t.pinned ? "Unpin Tab" : "Pin Tab", subtitle: "", icon: "pin") { [weak self] in self?.togglePin(t) })
             out.append(.init(title: "Copy URL", subtitle: "", icon: "link") { [weak self] in self?.perform("copy-url") })
+            out.append(.init(title: "Full-Page Screenshot", subtitle: "Save PNG to Downloads · ⌥ to copy", icon: "download") { [weak self] in self?.perform("full-page-screenshot") })
             out.append(.init(title: "Print", subtitle: "", icon: "document") { [weak self] in self?.perform("print") })
             out.append(.init(title: "View Source", subtitle: "", icon: "document") { [weak self] in self?.perform("view-source") })
             out.append(.init(title: "Web Inspector", subtitle: "", icon: "settings") { [weak self] in self?.perform("web-inspector") })

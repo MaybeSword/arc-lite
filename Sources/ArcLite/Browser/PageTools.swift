@@ -73,6 +73,7 @@ extension BrowserController {
         case "find-next", "find-previous":
             guard !pageTools.lastFind.isEmpty else { commandBar.show(newTab: false, find: true); return true }
             find(pageTools.lastFind, backwards: action == "find-previous")
+        case "full-page-screenshot": if let wv { captureFullPage(wv) }
         case "print": if let wv { printPage(wv) }
         case "web-inspector": if let wv { showInspector(wv) }
         case "view-source": if let wv { viewSource(wv) }
