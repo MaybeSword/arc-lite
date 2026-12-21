@@ -130,6 +130,36 @@ final class PageIndexTests: XCTestCase {
         }
     }
 
+    func testStoredBytesTracksInsertReplaceAndDelete() throws {
+        try withTempDB { url in
+            let index = PageIndex(file: url)
+            XCTAssertEqual(index.storedBytes, 0)
+            XCTAssertTrue(index.index(url: "https://example.com/a", title: "A", text: "alpha text", html: "<p>alpha</p>"))
+            let firstBytes = index.storedBytes
+            XCTAssertGreaterThan(firstBytes, 0)
+            XCTAssertTrue(index.index(url: "https://example.com/b", title: "B", text: "beta text longer than alpha", html: "<p>beta</p>"))
+            let total = index.storedBytes
+            XCTAssertGreaterThan(total, firstBytes)
+            // Re-indexing the same URL replaces, not adds: the running total reflects the new size, not both.
+            XCTAssertTrue(index.index(url: "https://example.com/a", title: "A", text: "a", html: ""))
+            XCTAssertLessThan(index.storedBytes, total)
+            XCTAssertTrue(index.clear())
+            XCTAssertEqual(index.storedBytes, 0)
+        }
+    }
+
+    func testStoredBytesRecomputedOnReopen() throws {
+        try withTempDB { url in
+            do {
+                let index = PageIndex(file: url)
+                XCTAssertTrue(index.index(url: "https://example.com/a", title: "A", text: "alpha text", html: "<p>alpha</p>"))
+            }
+            // A fresh instance reopening an existing file must seed its running total from disk, not start at 0.
+            let reopened = PageIndex(file: url)
+            XCTAssertGreaterThan(reopened.storedBytes, 0)
+        }
+    }
+
     func testSmallerCapOnReopen() throws {
         try withTempDB { url in
             let big = String(repeating: "x", count: 600_000)

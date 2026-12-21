@@ -118,13 +118,23 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(ConfigValue.bytes("512MB"), 512_000_000)
         XCTAssertEqual(ConfigValue.bytes("2 GB"), 2_000_000_000)
         XCTAssertEqual(ConfigValue.bytes("1.5TB"), 1_500_000_000_000)
-        XCTAssertEqual(ConfigValue.bytes("1024"), 1024)
+        // A bare number means MB, not bytes.
+        XCTAssertEqual(ConfigValue.bytes("1024"), 1_024_000_000)
         XCTAssertNil(ConfigValue.bytes("-1GB"))
         XCTAssertNil(ConfigValue.bytes("inf"))
         XCTAssertNil(ConfigValue.bytes("nanMB"))
         XCTAssertNil(ConfigValue.bytes("99999999TB"))
         XCTAssertNil(ConfigValue.bytes("1e19GB"))
         XCTAssertNil(ConfigValue.bytes("18446744073709551616"))
+    }
+
+    func testMemoryBudgetClampsBelowMinimum() {
+        XCTAssertEqual(ConfigValue.memoryBudget("0"), 0)
+        XCTAssertEqual(ConfigValue.memoryBudget("1GB"), 1_000_000_000)
+        // Below the 512MB floor is clamped up, not rejected.
+        XCTAssertEqual(ConfigValue.memoryBudget("100MB"), ConfigValue.minMemoryBudget)
+        XCTAssertEqual(ConfigValue.memoryBudget("10"), ConfigValue.minMemoryBudget)
+        XCTAssertEqual(ConfigValue.memoryBudget("512MB"), 512_000_000)
     }
 
     func testEveryDefaultIsValid() {

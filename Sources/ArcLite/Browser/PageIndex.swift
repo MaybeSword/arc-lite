@@ -17,6 +17,9 @@ final class PageIndex {
     private var db: OpaquePointer?
     private let lock = NSLock()
     private var _maxMB: Int
+    /// Running total of stored content bytes, kept in step with inserts/deletes/clear so callers
+    /// never need `SELECT SUM(bytes)` over the whole table.
+    private var totalBytesCache: Int = 0
     /// Where the SQLite file lives (nil = in-memory, used by tests that do not need a file).
     let file: URL?
 
@@ -68,8 +71,11 @@ final class PageIndex {
             """) {
             sqlite3_close_v2(handle)
             db = nil
-        } else if _maxMB > 0, let db {
-            _ = pruneLocked(db, maxBytes: _maxMB * 1024 * 1024)
+        } else if let db {
+            totalBytesCache = totalBytesLocked(db)
+            if _maxMB > 0 {
+                _ = pruneLocked(db, maxBytes: _maxMB * 1024 * 1024)
+            }
         }
     }
 
@@ -155,6 +161,7 @@ final class PageIndex {
         lock.lock(); defer { lock.unlock() }
         guard let db else { return false }
         guard exec("DELETE FROM pages") else { return false }
+        totalBytesCache = 0
         _ = exec("INSERT INTO pages(pages) VALUES('optimize')")
         _ = exec("VACUUM")
         return true
@@ -173,8 +180,8 @@ final class PageIndex {
     /// Bytes of stored page content counted against the cap (for tests and diagnostics).
     var storedBytes: Int {
         lock.lock(); defer { lock.unlock() }
-        guard let db else { return 0 }
-        return totalBytesLocked(db)
+        guard db != nil else { return 0 }
+        return totalBytesCache
     }
 
     /// Turns a user query into an FTS5 MATCH expression: quoted terms with prefixes, all required.
@@ -241,11 +248,18 @@ final class PageIndex {
     }
 
     private func delete(url: String, db: OpaquePointer) -> Bool {
+        var sumStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT COALESCE(SUM(CAST(bytes AS INTEGER)), 0) FROM pages WHERE url = ?", -1, &sumStmt, nil) == SQLITE_OK else { return false }
+        bindText(sumStmt, 1, url)
+        let freed = sqlite3_step(sumStmt) == SQLITE_ROW ? Int(sqlite3_column_int64(sumStmt, 0)) : 0
+        sqlite3_finalize(sumStmt)
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "DELETE FROM pages WHERE url = ?", -1, &stmt, nil) == SQLITE_OK else { return false }
         defer { sqlite3_finalize(stmt) }
         bindText(stmt, 1, url)
-        return sqlite3_step(stmt) == SQLITE_DONE
+        guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
+        totalBytesCache -= freed
+        return true
     }
 
     private func insert(url: String, title: String, text: String, html: String, at date: Date, bytes: Int, db: OpaquePointer) -> Bool {
@@ -259,7 +273,9 @@ final class PageIndex {
         bindText(stmt, 4, html)
         sqlite3_bind_double(stmt, 5, date.timeIntervalSince1970)
         sqlite3_bind_int64(stmt, 6, Int64(bytes))
-        return sqlite3_step(stmt) == SQLITE_DONE
+        guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
+        totalBytesCache += bytes
+        return true
     }
 
     private func totalBytesLocked(_ db: OpaquePointer) -> Int {
@@ -271,7 +287,7 @@ final class PageIndex {
 
     /// Deletes the oldest pages until the stored content fits `maxBytes`.
     private func pruneLocked(_ db: OpaquePointer, maxBytes: Int) -> Bool {
-        let total = totalBytesLocked(db)
+        let total = totalBytesCache
         guard total > maxBytes else { return true }
         var victims: [Int64] = []
         var freed = 0
@@ -291,9 +307,13 @@ final class PageIndex {
             sqlite3_bind_int64(deleteStmt, 1, rowid)
             guard sqlite3_step(deleteStmt) == SQLITE_DONE else { return false }
         }
+        totalBytesCache -= freed
         return true
     }
 }
+
+/// Serial background queue for PageIndex writes, so FTS5 inserts and pruning never run on the main thread.
+private let pageIndexQueue = DispatchQueue(label: "arc-lite.page-index", qos: .utility)
 
 extension BrowserController {
     /// Extracts the page's reader-mode text and HTML on load and adds it to the on-device index.
@@ -314,7 +334,10 @@ extension BrowserController {
                   let text = object["text"] as? String, !text.isEmpty else { return }
             let title = webView.title?.isEmpty == false ? webView.title! : (object["title"] as? String ?? "")
             let html = object["html"] as? String ?? ""
-            self.pageIndex.index(url: url.absoluteString, title: title, text: text, html: html)
+            let pageIndex = self.pageIndex
+            pageIndexQueue.async {
+                pageIndex.index(url: url.absoluteString, title: title, text: text, html: html)
+            }
         }
     }
 }

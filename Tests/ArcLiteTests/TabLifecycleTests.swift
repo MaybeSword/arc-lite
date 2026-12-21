@@ -158,6 +158,16 @@ final class TabLifecycleTests: XCTestCase {
         XCTAssertEqual(L.budgetVictims([pinned, excluded, other], totalBytes: 3_000, policy: p), [other.id])
     }
 
+    func testBudgetVictimsKeepsPressureKeepFloor() {
+        let old = tab(idle: 500) { $0.bytes = 100 }
+        let mid = tab(idle: 300) { $0.bytes = 100 }
+        let new = tab(idle: 100) { $0.bytes = 100 }
+        // Budget far below the app's own footprint would otherwise unload every tab every tick;
+        // pressureKeep keeps the most recently used ones loaded instead.
+        let p = L.Policy(pressureKeep: 1, memoryBudget: 1)
+        XCTAssertEqual(L.budgetVictims([old, mid, new], totalBytes: 10_000, policy: p), [old.id, mid.id])
+    }
+
     func testBudgetVictimsHandlesLargeByteCountsWithoutOverflow() {
         let huge = tab(idle: 500) { $0.bytes = UInt64.max }
         let next = tab(idle: 300) { $0.bytes = UInt64.max }

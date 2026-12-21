@@ -275,8 +275,8 @@ enum Schema {
         OptionDef(key: "tab-discard-keep-history", kind: .bool, defaults: ["true"],
                   description: "Discarded tabs remember back/forward history and scroll position and restore them when reloaded.",
                   category: "Tabs"),
-        OptionDef(key: "memory-budget", kind: .custom("size (e.g. 2GB, 512MB) or 0", validateMemoryBudget), defaults: ["0"],
-                  description: "When ArcLite's total memory goes over this, least recently used background tabs are unloaded until it's back under budget. 0 = off.",
+        OptionDef(key: "memory-budget", kind: .custom("size (e.g. 2GB, 512MB) or a bare number of MB, or 0", validateMemoryBudget), defaults: ["0"],
+                  description: "When ArcLite's total memory goes over this, least recently used background tabs are unloaded until it's back under budget. A bare number means MB. 0 = off; below 512MB is clamped up to 512MB.",
                   category: "Tabs"),
 
         // History
@@ -408,8 +408,8 @@ enum Schema {
                   category: "Pages"),
         OptionDef(key: "user-agent", kind: .string, defaults: [],
                   description: "Custom user agent. Empty = Safari's. Applies to new tabs.", category: "Pages"),
-        OptionDef(key: "link-hints-enabled", kind: .bool, defaults: ["true"],
-                  description: "Press F on a page (not while typing in a field) to label every link with letters; type a label to click it, hold Shift to open it in a background tab. Escape cancels.",
+        OptionDef(key: "link-hints-enabled", kind: .bool, defaults: ["false"],
+                  description: "Press F on a page (not while typing in a field) to label every link with letters; type a label to click it, hold Shift to open it in a background tab. Escape cancels. Off by default: capturing F steals it from sites with their own F shortcut (YouTube, Vimeo, Gmail).",
                   category: "Pages"),
         OptionDef(key: "page-watch-interval", kind: .duration, defaults: ["5m"],
                   description: "Default minutes between Watch This Page checks (minimum 1m). Each watch can be given its own interval when it is started.",
