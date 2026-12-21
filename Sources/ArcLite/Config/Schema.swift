@@ -269,6 +269,9 @@ enum Schema {
         OptionDef(key: "tab-discard-keep-history", kind: .bool, defaults: ["true"],
                   description: "Discarded tabs remember back/forward history and scroll position and restore them when reloaded.",
                   category: "Tabs"),
+        OptionDef(key: "memory-budget", kind: .custom("size (e.g. 2GB, 512MB) or 0", validateMemoryBudget), defaults: ["0"],
+                  description: "When ArcLite's total memory goes over this, least recently used background tabs are unloaded until it's back under budget. 0 = off.",
+                  category: "Tabs"),
 
         // History
         OptionDef(key: "history", kind: .bool, defaults: ["true"],
@@ -431,6 +434,10 @@ enum Schema {
         if p.count > 1, !p[1].isEmpty, p[1] != "auto", ConfigValue.rgba(p[1]) == nil { return "space color \"\(p[1])\" is not auto or #rrggbb" }
         if p.count > 3 { return "space takes Name,color,icon" }
         return nil
+    }
+
+    static func validateMemoryBudget(_ v: String) -> String? {
+        ConfigValue.bytes(v) == nil ? "expected a size like 2GB or 512MB, got \"\(v)\"" : nil
     }
 
     static func validateSiteCSS(_ v: String) -> String? {

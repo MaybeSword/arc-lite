@@ -119,6 +119,45 @@ final class TabLifecycleTests: XCTestCase {
         XCTAssertEqual(L.pressureVictims(tabs, level: .warning, policy: big), [])
     }
 
+    func testBudgetVictimsOffOrUnderBudget() {
+        let old = tab(idle: 500) { $0.bytes = 100 }
+        XCTAssertEqual(L.budgetVictims([old], totalBytes: 1_000, policy: L.Policy(memoryBudget: 0)), [])
+        XCTAssertEqual(L.budgetVictims([old], totalBytes: 500, policy: L.Policy(memoryBudget: 1_000)), [])
+    }
+
+    func testBudgetVictimsLRUUntilOverageCovered() {
+        let old = tab(idle: 500) { $0.bytes = 100 }
+        let mid = tab(idle: 300) { $0.bytes = 100 }
+        let new = tab(idle: 100) { $0.bytes = 100 }
+        let active = tab(idle: 900) { $0.isActive = true; $0.bytes = 100 }
+        let playing = tab(idle: 1000) { $0.playingMedia = true; $0.bytes = 100 }
+        let pinned = tab(idle: 2000) { $0.pinned = true; $0.bytes = 100 }
+        let tabs = [new, active, mid, playing, pinned, old]
+        // Total 1200, budget 1000: 200 over. Freeing "old" (100) isn't enough; "mid" too brings it to 200.
+        let p = L.Policy(memoryBudget: 1_000)
+        XCTAssertEqual(L.budgetVictims(tabs, totalBytes: 1_200, policy: p), [old.id, mid.id])
+        // Comfortably over budget: only the single oldest unloadable tab is needed.
+        let p2 = L.Policy(memoryBudget: 1_199)
+        XCTAssertEqual(L.budgetVictims(tabs, totalBytes: 1_200, policy: p2), [old.id])
+    }
+
+    func testBudgetVictimsUnknownSizeStillCounted() {
+        let old = tab(idle: 500) { $0.bytes = 0 }
+        let mid = tab(idle: 300) { $0.bytes = 0 }
+        let p = L.Policy(memoryBudget: 100)
+        // Unknown-size tabs still get unloaded, one at a time (bytes == 0 counts as freeing >= 1 byte),
+        // instead of being skipped forever for having no measured size.
+        XCTAssertEqual(L.budgetVictims([old, mid], totalBytes: 200, policy: p), [old.id, mid.id])
+    }
+
+    func testBudgetVictimsRespectsPinnedAndExclude() {
+        let pinned = tab(idle: 500) { $0.pinned = true; $0.bytes = 1_000 }
+        let excluded = tab(idle: 500) { $0.host = "app.slack.com"; $0.bytes = 1_000 }
+        let other = tab(idle: 100) { $0.bytes = 1_000 }
+        let p = L.Policy(exclude: ["slack.com"], memoryBudget: 100)
+        XCTAssertEqual(L.budgetVictims([pinned, excluded, other], totalBytes: 3_000, policy: p), [other.id])
+    }
+
     func testSleepDoesNotCountAsIdle() {
         let slept = now.addingTimeInterval(-3600), woke = now
         // Used 10 minutes before sleeping: after an hour asleep it's still 10 minutes idle.

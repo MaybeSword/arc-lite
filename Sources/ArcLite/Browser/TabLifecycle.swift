@@ -25,14 +25,16 @@ enum TabLifecycle {
         var capturing: Bool = false
         /// The page has typed input not yet sent (MediaTracker's dirty report).
         var unsavedInput: Bool = false
+        /// Approximate memory this tab holds (its WebContent process' footprint). 0 if unknown.
+        var bytes: UInt64 = 0
 
         init(id: UUID = UUID(), lastActive: Date, loadedAt: Date? = nil, pinned: Bool = false, loaded: Bool = true,
              frozen: Bool = false, host: String? = nil, isActive: Bool = false, isSpaceSelection: Bool = false,
-             playingMedia: Bool? = nil, capturing: Bool = false, unsavedInput: Bool = false) {
+             playingMedia: Bool? = nil, capturing: Bool = false, unsavedInput: Bool = false, bytes: UInt64 = 0) {
             self.id = id; self.lastActive = lastActive; self.loadedAt = loadedAt; self.pinned = pinned
             self.loaded = loaded; self.frozen = frozen; self.host = host; self.isActive = isActive
             self.isSpaceSelection = isSpaceSelection; self.playingMedia = playingMedia; self.capturing = capturing
-            self.unsavedInput = unsavedInput
+            self.unsavedInput = unsavedInput; self.bytes = bytes
         }
 
         var lastUsed: Date { max(lastActive, loadedAt ?? .distantPast) }
@@ -51,17 +53,21 @@ enum TabLifecycle {
         /// Pinned tabs may be frozen and discarded too. Off by default: pinned tabs are the ones people
         /// expect to be ready (mail, chat), and they come back to their pinned URL anyway.
         var suspendPinned = false
+        /// Total memory ArcLite may use before background tabs are unloaded to bring it back down. 0 = off.
+        var memoryBudget: UInt64 = 0
 
         init(freezeAfter: TimeInterval = 0, discardAfter: TimeInterval = 0, archiveAfter: TimeInterval = 0,
-             exclude: [String] = [], pressureKeep: Int = 0, suspendPinned: Bool = false) {
+             exclude: [String] = [], pressureKeep: Int = 0, suspendPinned: Bool = false, memoryBudget: UInt64 = 0) {
             self.freezeAfter = freezeAfter; self.discardAfter = discardAfter; self.archiveAfter = archiveAfter
             self.exclude = exclude; self.pressureKeep = pressureKeep; self.suspendPinned = suspendPinned
+            self.memoryBudget = memoryBudget
         }
 
         init(config c: Config) {
             self.init(freezeAfter: c.duration("tab-freeze-timeout"), discardAfter: c.duration("tab-discard-timeout"),
                       archiveAfter: c.duration("tab-archive-timeout"), exclude: c.all("tab-freeze-exclude"),
-                      pressureKeep: c.int("tab-memory-pressure-keep"), suspendPinned: c.bool("tab-discard-pinned"))
+                      pressureKeep: c.int("tab-memory-pressure-keep"), suspendPinned: c.bool("tab-discard-pinned"),
+                      memoryBudget: c.bytes("memory-budget"))
         }
     }
 
@@ -124,5 +130,25 @@ enum TabLifecycle {
             .sorted { $0.lastUsed < $1.lastUsed }
         let keep = level == .critical ? 0 : max(0, p.pressureKeep)
         return candidates.dropLast(min(keep, candidates.count)).map(\.id)
+    }
+
+    /// Tabs to unload to bring total memory back under the budget, least recently used first.
+    /// Stops as soon as the estimated freed memory covers the overage; a tab with unknown size
+    /// (`bytes == 0`) still counts as freeing at least one byte, so it isn't skipped forever.
+    /// `totalBytes` is the app's actual current memory use; `policy.memoryBudget == 0` means off.
+    static func budgetVictims(_ tabs: [TabInfo], totalBytes: UInt64, policy p: Policy) -> [UUID] {
+        guard p.memoryBudget > 0, totalBytes > p.memoryBudget else { return [] }
+        let over = totalBytes - p.memoryBudget
+        let candidates = tabs
+            .filter { !$0.isActive && !$0.busy && canSuspend($0, policy: p) }
+            .sorted { $0.lastUsed < $1.lastUsed }
+        var freed: UInt64 = 0
+        var victims: [UUID] = []
+        for t in candidates {
+            if freed >= over { break }
+            victims.append(t.id)
+            freed += max(t.bytes, 1)
+        }
+        return victims
     }
 }

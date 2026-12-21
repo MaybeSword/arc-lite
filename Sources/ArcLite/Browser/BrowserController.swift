@@ -900,7 +900,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
                     id: t.id, lastActive: t.lastActive, loadedAt: t.loadedAt, pinned: t.pinned, loaded: w != nil,
                     frozen: t.frozen, host: t.url?.host, isActive: self.windows.contains { $0.activeTab === t },
                     isSpaceSelection: t.id == s.activeTabID || self.windows.contains { $0.selectedID(in: s) == t.id }, playingMedia: w == nil ? false : !t.playingFrames.isEmpty,
-                    capturing: capturing, unsavedInput: w != nil && !t.dirtyFrames.isEmpty)
+                    capturing: capturing, unsavedInput: w != nil && !t.dirtyFrames.isEmpty,
+                    bytes: w.flatMap(MemoryStats.webProcessID(of:)).flatMap(MemoryStats.footprint(of:)) ?? 0)
                 return (info, t, s)
             }
         }
@@ -924,7 +925,19 @@ final class BrowserController: NSObject, NSWindowDelegate {
             case .none: break
             }
         }
+        if enforceMemoryBudget(snap, byID: byID) { changed = true }
         if changed { rebuildSidebars(); scheduleSave() }
+    }
+
+    /// Unloads least recently used background tabs until memory is back under the configured budget.
+    private func enforceMemoryBudget(_ snap: [(TabLifecycle.TabInfo, Tab, Space)],
+                                      byID: [UUID: (Tab, Space)]) -> Bool {
+        let victims = TabLifecycle.budgetVictims(snap.map(\.0), totalBytes: MemoryStats.appFootprint,
+                                                  policy: .init(config: config))
+        guard !victims.isEmpty else { return false }
+        for id in victims { byID[id].map { unload($0.0) } }
+        Log.write("memory budget: unloaded \(victims.count) tab(s)")
+        return true
     }
 
     private func relieveMemoryPressure(_ level: TabLifecycle.Pressure) {
