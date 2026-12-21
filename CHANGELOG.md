@@ -5,6 +5,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- Page Watch: **Watch This Page** in the command bar checks a CSS selector (or the whole page text) every few minutes in the background and posts a macOS notification when it changes. Watches are saved between launches (`page-watch-interval`).
 - Battery-aware freezing (`battery-freeze-after`, off by default): while running on battery power, background tabs freeze after the given idle time instead of `tab-freeze-timeout`, pausing media and animations sooner to save energy.
 - Tidy Tabs (⌘K) suggests topic folders on device. Review the groups and pin related Today tabs in one click.
 - On-device page index (`page-index-max-mb`, default 200, `0` = off): reader-mode text and a saved reader copy (text and HTML) of eligible pages are kept when history recording is enabled in SQLite FTS5 through the system libsqlite3; private windows are skipped and Clear History clears it.

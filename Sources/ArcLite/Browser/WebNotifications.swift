@@ -128,6 +128,20 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
         }
     }
 
+    /// Posts a local notification not tied to a page (Page Watch). No-op without an app bundle.
+    func postLocalNotification(title: String, body: String) {
+        guard let center else { return }
+        center.delegate = self
+        requestSystemAuthorization()
+        let content = UNMutableNotificationContent()
+        content.title = String(title.prefix(200))
+        content.body = String(body.prefix(1000))
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { err in
+            if let err { Log.write("notifications: could not post local notification: \(err.localizedDescription)") }
+        }
+    }
+
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard let body = m.body as? [String: Any], let wv = m.webView else {
