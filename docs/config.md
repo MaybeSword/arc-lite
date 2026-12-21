@@ -47,7 +47,7 @@ Light or dark: `wallpaper-theme-mode = light|dark` forces it; `auto` uses the th
 
 Text readability always wins over color choice: any text color (including a manual `foreground-color` or an accent used for text) is lightened or darkened until it reaches `min-text-contrast` against the computed sidebar background.
 
-Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen or discarded. Pinned tabs are frozen and discarded like others but never archived.
+Tabs: `tab-freeze-exclude` beats both timeouts. On battery power `battery-freeze-after` (when set) replaces `tab-freeze-timeout` as the freeze threshold, so background tabs pause sooner; it never changes discarding or archiving. The active tab is never frozen or discarded. Pinned tabs are frozen and discarded like others but never archived.
 
 ## Options
 
@@ -125,6 +125,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `tab-freeze-timeout` | duration (e.g. 90s, 15m, 1h) | `15m` | Background tabs unused this long are paused: media stops and animations freeze. Saves CPU, not memory. 0 = never. |
+| `battery-freeze-after` | duration (e.g. 90s, 15m, 1h) | `0` | On battery power, freeze background tabs unused this long instead of tab-freeze-timeout. 0 = off (keep using tab-freeze-timeout). |
 | `tab-discard-timeout` | duration (e.g. 90s, 15m, 1h) | `30m` | Background tabs unused this long are unloaded from memory and reload when you select them (Settings calls this suspending). Tabs playing sound or using the camera or microphone are never suspended. 0 = never. |
 | `tab-discard-pinned` | bool | `false` | Pinned tabs can be frozen and discarded like other tabs. Off keeps them loaded. |
 | `tab-freeze-exclude` | string | *(unset)* | Domain never frozen or discarded (subdomains included). *Repeatable.* |
