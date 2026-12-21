@@ -62,6 +62,7 @@ extension BrowserController {
             let sp = spaces.first { $0.allTabs.contains { $0 === t } } ?? activeSpace
             let copy = openTab(url: u, in: sp)
             if let state = t.webView?.interactionState, let w = copy.webView { w.interactionState = state }
+        case "clear-today": clearToday()
         case "close-other-tabs":
             guard let t = tab else { return true }
             let others = activeSpace.today.filter { $0 !== t && $0 !== current.splitTab }
@@ -269,6 +270,7 @@ extension BrowserController {
 
     func qualityOfLifeCommands() -> [CommandBar.Item] {
         var out: [CommandBar.Item] = []
+        out.append(.init(title: "Clear Today", subtitle: "Archive Today tabs in this Space", icon: "close") { [weak self] in self?.perform("clear-today") })
         guard let t = activeTab else { return out }
         out.append(.init(title: "Copy Link as Markdown", subtitle: "[Title](url)", icon: "link") { [weak self] in self?.perform("copy-markdown") })
         out.append(.init(title: "Duplicate Tab", subtitle: "", icon: "tabs") { [weak self] in self?.perform("duplicate-tab") })
