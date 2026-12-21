@@ -331,7 +331,7 @@ final class PageWatchStore {
     /// Adds a watch or replaces the one for the same URL and selector. Returns true when added.
     @discardableResult
     func upsert(_ watch: PageWatch.Watch) -> Bool {
-        if let i = watches.firstIndex(where: { $0.id == watch.id || ($0.url == watch.url && $0.selector == watch.selector) }) {
+        if let i = watches.firstIndex(where: { $0.id == watch.id || ($0.url == watch.url && $0.selector == watch.selector && $0.storeID == watch.storeID) }) {
             watches[i] = watch
             save()
             return false
@@ -351,9 +351,9 @@ final class PageWatchStore {
     }
 
     @discardableResult
-    func remove(url: String) -> Int {
+    func remove(url: String, storeID: UUID) -> Int {
         let before = watches.count
-        watches.removeAll { $0.url == url }
+        watches.removeAll { $0.url == url && $0.storeID == storeID }
         let removed = before - watches.count
         if removed > 0 { save() }
         return removed
@@ -428,6 +428,17 @@ private final class PageWatchLoader: NSObject, WKNavigationDelegate {
             || (e.domain == "WebKitErrorDomain" && e.code == 102)
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if navigationResponse.isForMainFrame, let response = navigationResponse.response as? HTTPURLResponse,
+           response.statusCode >= 400 {
+            decisionHandler(.cancel)
+            finish(.failure(URLError(.badServerResponse)))
+            return
+        }
+        decisionHandler(.allow)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard completion != nil else { return }
         webView.evaluateJavaScript(PageWatch.extractionScript(selector: selector)) { [weak self] value, error in
@@ -497,16 +508,17 @@ final class PageWatchService {
         let candidates = store.watches.filter {
             (forceQueue.contains($0.id) || due.contains($0.id)) && active[$0.id] == nil
         }
-        for watch in candidates.prefix(slots) {
+        for watch in candidates {
+            guard active.count < maxConcurrent else { break }
             forceQueue.remove(watch.id)
             start(watch, browser: browser)
         }
     }
 
     @discardableResult
-    func remove(url: String) -> Int {
-        let ids = Set(store.watches.filter { $0.url == url }.map(\.id))
-        let removed = store.remove(url: url)
+    func remove(url: String, storeID: UUID) -> Int {
+        let ids = Set(store.watches.filter { $0.url == url && $0.storeID == storeID }.map(\.id))
+        let removed = store.remove(url: url, storeID: storeID)
         for id in ids {
             active.removeValue(forKey: id)?.cancel()
             forceQueue.remove(id)
@@ -514,15 +526,19 @@ final class PageWatchService {
         return removed
     }
 
+    func upsert(_ watch: PageWatch.Watch) -> Bool {
+        // An older check must not replace the new baseline.
+        active.removeValue(forKey: watch.id)?.cancel()
+        forceQueue.remove(watch.id)
+        return store.upsert(watch)
+    }
+
     private func start(_ watch: PageWatch.Watch, browser: BrowserController) {
         guard let url = URL(string: watch.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
             Log.write("page-watch: invalid URL \(watch.url)")
             return
         }
-        let space = browser.spaces.first { $0.storeID == watch.storeID }
-            ?? browser.spaces.first { $0.spec.name == watch.space }
-            ?? browser.spaces.first
-        guard let space else { return }
+        guard let space = browser.spaces.first(where: { $0.storeID == watch.storeID && !$0.isPrivate }) else { return }
         let loader = PageWatchLoader(browser: browser, space: space, url: url, selector: watch.selector)
         active[watch.id] = loader
         loader.load { [weak self, weak loader] result in
@@ -566,8 +582,10 @@ final class PageWatchService {
 extension BrowserController {
     /// Command bar entries for Page Watch.
     func pageWatchCommands() -> [CommandBar.Item] {
+        guard !activeSpace.isPrivate else { return [] }
+        let storeID = activeSpace.storeID
         let url = activeTab?.url?.absoluteString
-        let here = url.map { u in pageWatch.store.watches.filter { $0.url == u } } ?? []
+        let here = url.map { u in pageWatch.store.watches.filter { $0.url == u && $0.storeID == storeID } } ?? []
         var out: [CommandBar.Item] = [
             .init(title: "Watch This Page", subtitle: "Check a CSS selector or the page text every few minutes and notify on change",
                   icon: "clock") { [weak self] in self?.promptWatchPage() },
@@ -576,7 +594,7 @@ extension BrowserController {
             out.append(.init(title: "Stop Watching This Page", subtitle: "\(here.count) watch\(here.count == 1 ? "" : "es") for this page",
                              icon: "close") { [weak self] in
                 guard let self, let url else { return }
-                let n = self.pageWatch.remove(url: url)
+                let n = self.pageWatch.remove(url: url, storeID: storeID)
                 self.showNotice(n > 0 ? "Stopped watching this page" : "This page isn’t being watched")
             })
         }
@@ -651,13 +669,13 @@ extension BrowserController {
             showNotice("Enter a check interval from 1 to 10080 minutes")
             return
         }
-        guard let webView = tab.webView else {
+        guard let webView = tab.webView, !webView.isLoading, webView.url == url else {
             showNotice("The page hasn’t finished loading yet")
             return
         }
         webView.evaluateJavaScript(PageWatch.extractionScript(selector: selector)) { [weak self, weak tab] value, error in
             guard let self else { return }
-            guard let tab, tab.url == url else {
+            guard let tab, tab.url == url, tab.webView === webView, webView.url == url else {
                 self.showNotice("The page changed before the watch started")
                 return
             }
@@ -668,14 +686,14 @@ extension BrowserController {
                     self.showNotice("Page Watch isn’t available in a Private window")
                     return
                 }
-                let existing = self.pageWatch.store.watches.first { $0.url == url.absoluteString && $0.selector == selector }
+                let existing = self.pageWatch.store.watches.first { $0.url == url.absoluteString && $0.selector == selector && $0.storeID == space.storeID }
                 let now = Date()
                 let watch = PageWatch.Watch(
                     id: existing?.id ?? UUID(), url: url.absoluteString, title: tab.displayTitle,
                     selector: selector, interval: interval, space: space.spec.name, storeID: space.storeID,
                     text: PageWatch.normalize(text), createdAt: existing?.createdAt ?? now,
                     lastChecked: now, lastChanged: existing?.lastChanged, lastError: nil)
-                let added = self.pageWatch.store.upsert(watch)
+                let added = self.pageWatch.upsert(watch)
                 self.pageTools.notifications.requestSystemAuthorization()
                 if added {
                     self.showNotice("Watching this page every \(PageWatch.intervalLabel(interval)) — you’ll be notified when it changes")

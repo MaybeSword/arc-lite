@@ -196,7 +196,7 @@ final class PageWatchTests: XCTestCase {
         XCTAssertEqual(store.watches[0].text, "All better")
 
         // A different selector on the same page is its own watch.
-        let second = PageWatch.Watch(url: watch.url, selector: ".other", interval: 60, text: "x")
+        let second = PageWatch.Watch(url: watch.url, selector: ".other", interval: 60, storeID: storeID, text: "x")
         XCTAssertTrue(store.upsert(second))
         XCTAssertEqual(store.watches.count, 2)
         XCTAssertEqual(PageWatchStore(file: file).watches.count, 2)
@@ -206,7 +206,11 @@ final class PageWatchTests: XCTestCase {
         XCTAssertEqual(updated?.lastError, "offline")
         XCTAssertEqual(PageWatchStore(file: file).watches.first { $0.id == id }?.lastError, "offline")
 
-        XCTAssertEqual(store.remove(url: watch.url), 2)
+        let other = PageWatch.Watch(url: watch.url, selector: watch.selector, storeID: UUID())
+        XCTAssertTrue(store.upsert(other))
+        XCTAssertEqual(store.remove(url: watch.url, storeID: storeID), 2)
+        XCTAssertEqual(store.watches, [other])
+        XCTAssertEqual(store.remove(url: watch.url, storeID: other.storeID!), 1)
         XCTAssertTrue(store.watches.isEmpty)
         XCTAssertTrue(PageWatchStore(file: file).watches.isEmpty)
     }
