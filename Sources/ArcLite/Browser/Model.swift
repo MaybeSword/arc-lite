@@ -72,6 +72,7 @@ final class Tab {
     var dirtyFrames: Set<String> = []
     /// WKWebView.interactionState saved at discard (back/forward list, scroll position) and the URL it
     /// belongs to. Used only if the tab still points at that URL when it reloads.
+    var scroll = TabLifecycle.Scroll()
     var savedInteraction: (state: Any, url: URL?)?
     var favicon: NSImage?
     /// When this tab's page last crashed and was reloaded, to stop a page that crashes on load

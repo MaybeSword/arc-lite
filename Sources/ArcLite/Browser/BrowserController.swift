@@ -712,6 +712,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         // The page belongs to the old Space's cookie jar, so it reloads in the new one (without the
         // history saved at discard, which belongs to the old jar too).
         destroy(tab)
+        tab.scroll = .init()
         tab.savedInteraction = nil
         spaces[i].insert(tab, at: tab.pinned ? .pinned(folder: nil, index: spaces[i].root.items.count) : .today(index: 0))
         refreshWindows()
@@ -754,6 +755,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
         userCSS.install(into: cfg.userContentController)
         for l in contentBlocker.lists { cfg.userContentController.add(l) }
         MediaTracker.install(on: cfg, handler: self)
+        let controller = cfg.userContentController
+        controller.addUserScript(TabLifecycle.Scroll.script)
+        controller.add(WeakScriptHandler(self), contentWorld: .defaultClient, name: TabLifecycle.Scroll.handler)
         return cfg
     }
 
@@ -955,7 +959,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     /// Drops the web view (and its WebContent process share) but keeps history and scroll position.
     private func unload(_ t: Tab) {
-        if config.bool("tab-discard-keep-history"), let st = t.webView?.interactionState {
+        guard let view = t.webView else { return }
+        let keep = config.bool("tab-discard-keep-history")
+        t.scroll.unload(url: keep ? view.url : nil)
+        if keep, let st = view.interactionState {
             t.savedInteraction = (st, t.url)
         }
         destroy(t)
@@ -1394,7 +1401,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
 extension BrowserController: WKScriptMessageHandler {
     /// Media playing reports from MediaTracker's user script.
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-        guard m.name == MediaTracker.handlerName, let w = m.webView, let (t, _) = tab(for: w) else { return }
+        guard let w = m.webView, let (t, _) = tab(for: w) else { return }
+        if m.name == TabLifecycle.Scroll.handler, m.frameInfo.isMainFrame { t.scroll.report(m.body) }
+        guard m.name == MediaTracker.handlerName else { return }
         if let (frame, playing) = MediaTracker.parse(m.body) {
             let was = t.playingFrames.isEmpty
             if playing { t.playingFrames.insert(frame) } else { t.playingFrames.remove(frame) }
@@ -1485,6 +1494,8 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         if config.bool("history"), let u = webView.url { history.record(url: u, title: webView.title ?? t.title, space: s.spec.name) }
         fetchFavicon(for: t)
         restoreVolume(t)
+        if config.bool("tab-discard-keep-history") { t.scroll.restore(in: webView) }
+        else { t.scroll = .init() }
         if t === activeTab { sidebar.updateAddress() }
     }
 
@@ -1497,6 +1508,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         let e = error as NSError
         // Cancelled, "frame load interrupted" (a download or external app took over).
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
+        tab(for: webView)?.0.scroll = .init()
         Log.write("load failed: \(e.domain) \(e.code) \(e.localizedDescription)")
         let visible = isPeek(webView) || tab(for: webView).map { t in windows.contains { $0.activeTab === t.0 } } == true
         if visible { showNotice(e.localizedDescription) }
