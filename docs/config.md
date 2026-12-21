@@ -149,6 +149,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `archive-keep` | duration (e.g. 90s, 15m, 1h) | `30d` | How long closed and auto-archived Today tabs stay in the archive. 0 = forever. |
 | `archive-max-entries` | integer 0...50000 | `2000` | Most tabs the archive keeps. 0 turns the archive off. |
 | `command-bar-history-results` | integer 0...30 | `4` | Most history and archive rows the command bar mixes in while you type. "history:" or "archive:" in front of the query lists only those. |
+| `page-index-max-mb` | integer 0...100000 | `200` | Largest the on-device full-text page index may grow, in MB. Reader-mode text and a saved reader copy of every page read are kept in SQLite (FTS5); the oldest pages are dropped to fit. 0 turns the index off. Cleared with Clear History; private windows are never indexed. |
 
 ### Privacy
 
