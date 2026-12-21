@@ -1407,6 +1407,12 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if !sp.arcID.isEmpty { target.arcSpaceID = sp.arcID }
             let index = ArcImport.MergeIndex(root: target.root, today: target.today)
             pins += ArcImport.merge(sp.pinned, into: target.root, index: index)
+            // Arc's favourites (a top-level "Favorites" folder) also seed the Space's favorites grid.
+            for node in sp.pinned {
+                if case .folder(_, _, let arcID) = node, arcID?.hasPrefix("arclite.favorites.") == true {
+                    FavoritesStore.shared.importArcFavorites(ArcImport.tabs(in: node), into: target.spec.name)
+                }
+            }
             if today {
                 open += ArcImport.mergeToday(sp.today, into: target, index: index, imported: &target.importedToday).count
             }
