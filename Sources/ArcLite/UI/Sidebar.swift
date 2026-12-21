@@ -25,6 +25,7 @@ final class SidebarView: NSView {
     private var navGroup: ToolbarGroup!
     private var rows: [UUID: TabRow] = [:]
     private var folderRows: [UUID: FolderRow] = [:]
+    private var favoritesRow: FavoritesGridRow?
     private var style = UIStyle.current
     /// The "Pinned" label and the "New Tab" row, which are also drop targets.
     private var pinnedHeader: NSView?
@@ -204,6 +205,14 @@ final class SidebarView: NSView {
             return r
         }
         var views: [NSView] = []
+        let favorites = space.isPrivate ? [] : FavoritesStore.shared.favorites(for: space.spec.name)
+        if favorites.isEmpty {
+            favoritesRow = nil
+        } else {
+            let grid = FavoritesGridRow(host: host, favorites: favorites, style: style, theme: theme)
+            favoritesRow = grid
+            views.append(grid)
+        }
         // A collapsed folder still shows its selected tab, like Arc.
         func addPinned(_ folder: Folder, depth: Int, hidden: Bool) {
             for item in folder.items {
@@ -785,6 +794,9 @@ final class TabRow: DraggableRow {
             m.addItem(withTitle: tab.pinned ? "Unpin" : "Pin", action: #selector(togglePin), keyEquivalent: "").target = self
         }
         m.addItem(withTitle: "Copy Link", action: #selector(copyLink), keyEquivalent: "").target = self
+        if !isPrivate, tab.url != nil {
+            m.addItem(withTitle: "Add to Favorites", action: #selector(addToFavorites), keyEquivalent: "").target = self
+        }
         if tab.url != nil { m.addItem(withTitle: "Duplicate", action: #selector(duplicate), keyEquivalent: "").target = self }
         if tab.webView != nil {
             m.addItem(withTitle: "Unload from Memory", action: #selector(unload), keyEquivalent: "").target = self
@@ -831,6 +843,11 @@ final class TabRow: DraggableRow {
     @objc private func copyLink() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(tab.url?.absoluteString ?? "", forType: .string)
+    }
+    @objc private func addToFavorites() {
+        guard let url = tab.url, let space else { return }
+        FavoritesStore.shared.add(Favorite(title: tab.displayTitle, url: url), to: space.spec.name)
+        browser.rebuildSidebars()
     }
     @objc private func unload() { browser.discard(tab) }
     @objc private func duplicate() { if let space, let u = tab.url { browser.openTab(url: u, in: space) } }

@@ -9,6 +9,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 - Tidy Tabs (⌘K) suggests topic folders on device. Review the groups and pin related Today tabs in one click.
 - On-device page index (`page-index-max-mb`, default 200, `0` = off): reader-mode text and a saved reader copy (text and HTML) of eligible pages are kept when history recording is enabled in SQLite FTS5 through the system libsqlite3; private windows are skipped and Clear History clears it.
 - Command bar extras: type arithmetic (`2+2`, `sqrt(16)`) for an inline calculator, convert units (`10 km to mi`, `100 F to C`) or time zones (`3pm EST to PST`), or type `Run Shortcut <name>` to run a macOS Shortcut; Enter copies a calculation/conversion result.
+- Favorites: a grid of pinned-site icons at the top of each Space's sidebar, separate from the pinned tab tree. Click to open; right-click a tab to add it, right-click an icon to remove it. Imported Arc favorites land here too. Persisted per Space in `favorites.json`.
 - Memory budget (`memory-budget`, e.g. `2GB`, `0` = off): when total memory goes over it, least recently used non-pinned background tabs are unloaded until it's back under budget.
 - Clear Today (⌘K or Tabs ▸ Clear Today) archives Today tabs in the current Space.
 - Private window (⇧⌘N, File ▸ New Private Window): a window of its own with a non-persistent `WKWebsiteDataStore`; its pages leave no history, archive entry or saved session behind, and closing it destroys its tabs and store.
