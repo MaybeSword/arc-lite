@@ -330,6 +330,10 @@ enum Schema {
         OptionDef(key: "tiktok-block-scrolling", kind: .bool, defaults: ["true"],
                   description: "Block TikTok's For You, Following and Explore feeds and scrolling to the next video. A link to one video still opens.",
                   category: "Sites"),
+        OptionDef(key: "site", kind: .custom("domain: space=name, reader, mute, dark, nojs, block=HH-HH", SiteRules.validate),
+                  defaults: [],
+                  description: "Rules for one site (subdomains included). space sends tabs there by default; reader turns on Reader Mode; mute mutes the tab; dark forces a dark-mode filter; nojs turns off JavaScript; block=HH-HH blocks the page during those local hours (wraps past midnight, e.g. 22-6). Repeat for more sites; a later line for the same site overrides an earlier one.",
+                  category: "Sites", repeatable: true),
 
         // Safety
         OptionDef(key: "https-first", kind: .bool, defaults: ["true"],

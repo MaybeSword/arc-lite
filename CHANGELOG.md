@@ -33,6 +33,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 - Import from Arc can bring over each profile's bookmarks as a Bookmarks folder.
 - HTTPS-first navigation (`https-first`, on by default on macOS 15.2+), with phishing and malware warnings and HTTPS upgrades for known hosts set explicitly.
 - Import from Arc can now bring over sign-in cookies (only sites visited in the last 180 days, without tracker, ad, expired or embedded third-party cookies), saved passwords and addresses, per Arc profile.
+- Per-site rules (`site = domain: space=name, reader, mute, dark, nojs, block=HH-HH`): send a site's tabs to a Space, default Reader Mode, mute, a dark-mode filter, turn off JavaScript, and block the site during focus hours.
 - **Passwords → Fill Address** fills a form's empty name, contact and address fields from a saved address.
 - Arc migration: Favorites, history, Keychain logins, downloads list, tab renaming, closed-tab restore after restart.
 - Documentation for users and forks: usage guide, Arc comparison, security policy, forking guide.
