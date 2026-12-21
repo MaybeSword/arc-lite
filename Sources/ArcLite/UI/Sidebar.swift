@@ -157,7 +157,7 @@ final class SidebarView: NSView {
         let theme = browser.theme
         let c = browser.config
         let space = self.space
-        let spaceColor = theme.spaceColor(host.spaceIndex)
+        let spaceColor = host.spaceColor
         let selected = host.selectedID(in: space)
 
         glass.apply(config: c, theme: theme, spaceColor: spaceColor)
@@ -237,10 +237,16 @@ final class SidebarView: NSView {
         }
 
         switcher.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for (i, s) in browser.spaces.enumerated() {
-            let b = SpaceButton(space: s, index: i, active: i == host.spaceIndex, color: theme.spaceColor(i),
-                                theme: theme, style: style, host: host)
-            switcher.addArrangedSubview(b)
+        if space.isPrivate {
+            // A Private window shows one indicator instead of the Space switcher: it cannot switch.
+            switcher.addArrangedSubview(SpaceButton(space: space, index: -1, active: true, color: spaceColor,
+                                                    theme: theme, style: style, host: host))
+        } else {
+            for (i, s) in browser.spaces.enumerated() {
+                let b = SpaceButton(space: s, index: i, active: i == host.spaceIndex, color: theme.spaceColor(i),
+                                    theme: theme, style: style, host: host)
+                switcher.addArrangedSubview(b)
+            }
         }
         updateAddress()
         needsLayout = true
@@ -278,12 +284,12 @@ final class SidebarView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let m = NSMenu()
         m.addItem(withTitle: "New Tab", action: #selector(newTabFromMenu), keyEquivalent: "").target = self
-        m.addItem(withTitle: "New Folder", action: #selector(newFolderFromMenu), keyEquivalent: "").target = self
+        if !space.isPrivate { m.addItem(withTitle: "New Folder", action: #selector(newFolderFromMenu), keyEquivalent: "").target = self }
         return m
     }
 
     @objc private func newTabFromMenu() { browser.perform("new-tab") }
-    @objc private func newFolderFromMenu() { browser.newFolder(in: space) }
+    @objc private func newFolderFromMenu() { guard !space.isPrivate else { return }; browser.newFolder(in: space) }
 
     // MARK: Drop target
 
@@ -432,7 +438,7 @@ final class SpaceButton: NSButton {
         image = SpaceIcon.image(for: space.spec, size: (style.font.pointSize + 3).rounded(), color: theme.foreground)
         imagePosition = .imageOnly
         tag = index
-        toolTip = "\(space.spec.name) (⌃\(index + 1))"
+        toolTip = index < 0 ? space.spec.name : "\(space.spec.name) (⌃\(index + 1))"
         target = self
         action = #selector(clicked)
         isBordered = false
@@ -449,15 +455,19 @@ final class SpaceButton: NSButton {
         update()
     }
 
-    @objc private func clicked() { browser.switchSpace(to: tag, in: host) }
+    @objc private func clicked() { guard tag >= 0 else { return }; browser.switchSpace(to: tag, in: host) }
 
     private func droppedTab(_ info: NSDraggingInfo) -> Tab? {
         guard let id = info.draggingPasteboard.string(forType: .sidebarItem).flatMap(UUID.init(uuidString:)) else { return nil }
-        return browser.spaces.flatMap(\.allTabs).first { $0.id == id }
+        return browser.allSpaces.flatMap(\.allTabs).first { $0.id == id }
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        // The Private indicator (tag -1) is not a drop target.
+        guard tag >= 0 else { return [] }
         let tab = droppedTab(sender)
+        // A Private tab never moves into a normal Space.
+        if let tab, browser.spaceOf(tab)?.isPrivate == true { return [] }
         let isURL = tab == nil && sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self])
         // Folders and tabs already in this Space have nothing to do here.
         guard isURL || (tab != nil && browser.spaces.firstIndex(where: { $0.allTabs.contains { $0 === tab } }) != tag) else { return [] }
@@ -468,6 +478,7 @@ final class SpaceButton: NSButton {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         hovering = false
+        guard tag >= 0 else { return false }
         if let t = droppedTab(sender) { browser.move(t, toSpace: tag); return true }
         guard let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty else { return false }
         for u in urls where ["http", "https", "file"].contains(u.scheme?.lowercased() ?? "") {
@@ -748,12 +759,15 @@ final class TabRow: DraggableRow {
         }
     }
 
-    private var space: Space? { browser.spaces.first { $0.allTabs.contains { $0 === tab } } }
+    private var space: Space? { browser.spaceOf(tab) }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let m = NSMenu()
+        let isPrivate = host.activeSpace.isPrivate || space?.isPrivate == true
         m.addItem(withTitle: "Rename Tab…", action: #selector(renameTab), keyEquivalent: "").target = self
-        m.addItem(withTitle: tab.pinned ? "Unpin" : "Pin", action: #selector(togglePin), keyEquivalent: "").target = self
+        if !isPrivate {
+            m.addItem(withTitle: tab.pinned ? "Unpin" : "Pin", action: #selector(togglePin), keyEquivalent: "").target = self
+        }
         m.addItem(withTitle: "Copy Link", action: #selector(copyLink), keyEquivalent: "").target = self
         if tab.url != nil { m.addItem(withTitle: "Duplicate", action: #selector(duplicate), keyEquivalent: "").target = self }
         if tab.webView != nil {
@@ -766,8 +780,8 @@ final class TabRow: DraggableRow {
             m.addItem(withTitle: tab.muted ? "Unmute Tab" : "Mute Tab", action: #selector(toggleMute), keyEquivalent: "").target = self
         }
         m.addItem(.separator())
-        m.addItem(withTitle: "Add to New Folder", action: #selector(addToNewFolder), keyEquivalent: "").target = self
-        if let space {
+        if !isPrivate { m.addItem(withTitle: "Add to New Folder", action: #selector(addToNewFolder), keyEquivalent: "").target = self }
+        if let space, !isPrivate {
             let move = NSMenuItem(title: "Move to Folder", action: nil, keyEquivalent: "")
             let sub = NSMenu()
             let top = sub.addItem(withTitle: "Pinned (no folder)", action: #selector(moveToFolder(_:)), keyEquivalent: "")
@@ -781,15 +795,17 @@ final class TabRow: DraggableRow {
             move.submenu = sub
             m.addItem(move)
         }
-        let move = NSMenuItem(title: "Move to Space", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        for (i, s) in browser.spaces.enumerated() where i != host.spaceIndex {
-            let it = sub.addItem(withTitle: s.spec.name, action: #selector(moveTo(_:)), keyEquivalent: "")
-            it.tag = i; it.target = self
-            it.image = SpaceIcon.image(for: s.spec, size: 14, color: .labelColor)
+        if !isPrivate {
+            let move = NSMenuItem(title: "Move to Space", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for (i, s) in browser.spaces.enumerated() where i != host.spaceIndex {
+                let it = sub.addItem(withTitle: s.spec.name, action: #selector(moveTo(_:)), keyEquivalent: "")
+                it.tag = i; it.target = self
+                it.image = SpaceIcon.image(for: s.spec, size: 14, color: .labelColor)
+            }
+            move.submenu = sub
+            m.addItem(move)
         }
-        move.submenu = sub
-        m.addItem(move)
         m.addItem(.separator())
         m.addItem(withTitle: "Close", action: #selector(closeTab), keyEquivalent: "").target = self
         return m

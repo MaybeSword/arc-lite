@@ -13,6 +13,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     var activeSpaceIndex: Int { current.spaceIndex }
 
     private(set) var spaces: [Space] = []
+    /// Private windows' Spaces (never saved, never in the Space switcher). See PrivateWindow.swift.
+    var privateSpaces: [Space] = []
     /// Spaces removed from the config this session, unloaded, by name (see syncSpaces).
     private var removedSpaces: [String: Space] = [:]
     private(set) var theme: ResolvedTheme
@@ -122,7 +124,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let w = BrowserWindow(browser: self, autosave: false)
         w.window.delegate = self
         let from = current
-        w.spaceIndex = from?.spaceIndex ?? 0
+        // A normal window opened from a Private one starts on the Space the last normal window showed.
+        w.spaceIndex = from?.isPrivate == true ? (windows.first(where: { !$0.isPrivate })?.spaceIndex ?? 0) : (from?.spaceIndex ?? 0)
         if let f = from?.window.frame {
             w.window.setFrame(f, display: false)
             w.window.setFrameTopLeftPoint(w.window.cascadeTopLeft(from: NSPoint(x: f.minX, y: f.maxY)))
@@ -136,6 +139,19 @@ final class BrowserController: NSObject, NSWindowDelegate {
         w.window.makeKeyAndOrderFront(nil)
         Log.write("window: opened window \(windows.count), visible=\(w.window.isVisible) frame=\(w.window.frame)")
         commandBar.show(newTab: true)
+    }
+
+    /// Adds a Private window to the window list and makes it the one the user works in.
+    func registerPrivateWindow(_ w: BrowserWindow) {
+        windows.append(w)
+        current = w
+    }
+
+    /// Takes a closed Private window out of the window list and picks the next window to work in.
+    func releasePrivateWindow(_ w: BrowserWindow) {
+        windows.removeAll { $0 === w }
+        if current === w { current = windows.last ?? current }
+        wallpaper.window = current.window
     }
 
     /// Every window's sidebar (tabs, titles and selection can show in all of them).
@@ -197,11 +213,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if changed.contains("sidebar-auto-hide") { w.sidebarShown = !c.bool("sidebar-auto-hide") }
         }
         let transparent = c.bool("webview-transparent")
-        for s in spaces { for t in s.allTabs { if let w = t.webView { setTransparent(w, transparent) } } }
+        for s in allSpaces { for t in s.allTabs { if let w = t.webView { setTransparent(w, transparent) } } }
         if changed.contains("user-agent") {
-            for s in spaces { for t in s.allTabs { t.webView?.customUserAgent = c.string("user-agent").isEmpty ? nil : c.string("user-agent") } }
+            for s in allSpaces { for t in s.allTabs { t.webView?.customUserAgent = c.string("user-agent").isEmpty ? nil : c.string("user-agent") } }
         }
-        for s in spaces { for t in s.allTabs { t.webView?.isInspectable = c.bool("developer-extras") } }
+        for s in allSpaces { for t in s.allTabs { t.webView?.isInspectable = c.bool("developer-extras") } }
         startLifecycleTimer()
         startCSSWatch()
         contentBlocker.configure(c)
@@ -224,7 +240,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         // Record the current tabs first, so a Space removed from the config (or renamed while typing)
         // gets its tabs back when it reappears instead of being saved over as empty.
         if !initial { saveNow() }
-        var activeNames = initial ? [state.activeSpace] : windows.map { Optional($0.activeSpace.spec.name) }
+        var activeNames = initial ? [state.activeSpace] : windows.map { $0.isPrivate ? nil : Optional($0.activeSpace.spec.name) }
         var old = Dictionary(spaces.map { ($0.spec.name, $0) }, uniquingKeysWith: { a, _ in a })
         // A renamed Space keeps its tabs, history and website data (logins).
         let previous = initial ? (state.spaceOrder ?? []) : spaces.map(\.spec.name)
@@ -294,7 +310,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let wv = activeTab?.webView
         switch action {
         case "new-window": newWindow()
-        case "new-folder": newFolder(in: activeSpace)
+        case "new-private-window": newPrivateWindow()
+        case "new-folder": if !activeSpace.isPrivate { newFolder(in: activeSpace) }
         case "new-tab":
             let u = config.string("new-tab-url")
             if u.isEmpty { commandBar.show(newTab: true) } else { navigate(u, newTab: true) }
@@ -430,7 +447,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
             NSWorkspace.shared.open(self.config.path("downloads-folder") ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0])
         })
         if let t = activeTab {
-            out.append(.init(title: t.pinned ? "Unpin Tab" : "Pin Tab", subtitle: "", icon: "pin") { [weak self] in self?.togglePin(t) })
+            if !activeSpace.isPrivate {
+                out.append(.init(title: t.pinned ? "Unpin Tab" : "Pin Tab", subtitle: "", icon: "pin") { [weak self] in self?.togglePin(t) })
+            }
             out.append(.init(title: "Copy URL", subtitle: "", icon: "link") { [weak self] in self?.perform("copy-url") })
             out.append(.init(title: "Full-Page Screenshot", subtitle: "Save PNG to Downloads · ⌥ to copy", icon: "download") { [weak self] in self?.perform("full-page-screenshot") })
             out.append(.init(title: "Print", subtitle: "", icon: "document") { [weak self] in self?.perform("print") })
@@ -446,7 +465,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if self.syncFolder == nil { self.setUpICloudSync() } else { self.importPinnedFromSync(); self.exportPinnedForSync() }
         })
         out += siteTweakCommands()
-        for (i, s) in spaces.enumerated() where i != activeSpaceIndex {
+        for (i, s) in spaces.enumerated() where i != activeSpaceIndex && !activeSpace.isPrivate {
             out.append(.init(title: "Switch to \(s.spec.name)", subtitle: "", icon: SpaceIcon.isIcon(s.spec.icon) ? s.spec.icon : "spaces") { [weak self] in self?.switchSpace(to: i) })
         }
         return out
@@ -488,14 +507,29 @@ final class BrowserController: NSObject, NSWindowDelegate {
             if sp !== activeSpace, let i = spaces.firstIndex(where: { $0 === sp }) { switchSpace(to: i) }
             select(tab)
         } else { rebuildSidebars() }
-        scheduleSave()
+        if PrivateBrowsing.savesSession(isPrivate: sp.isPrivate) { scheduleSave() }
         return tab
     }
 
     /// Selects a tab in a window (the current one by default) and brings its page there.
+    /// A tab from a normal Space opened from a Private window (or the reverse) goes to a window
+    /// of its own kind: a Private window never shows a saved tab, and vice versa.
     func select(_ tab: Tab, in w: BrowserWindow? = nil) {
-        guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
-        let w = w ?? current!
+        guard let sp = spaceOf(tab) else { return }
+        var w = w ?? current!
+        if w.isPrivate && !sp.isPrivate {
+            guard let regular = windows.first(where: { !$0.isPrivate }) else { return }
+            regular.window.makeKeyAndOrderFront(nil)
+            if let i = spaces.firstIndex(where: { $0 === sp }), regular.spaceIndex != i { regular.switchSpace(to: i) }
+            select(tab, in: regular)
+            return
+        }
+        if !w.isPrivate && sp.isPrivate {
+            guard let priv = windows.first(where: { $0.privateSpace === sp }) else { return }
+            priv.window.makeKeyAndOrderFront(nil)
+            select(tab, in: priv)
+            return
+        }
         w.setSelected(tab.id, in: sp)
         sp.activeTabID = tab.id
         tab.lastActive = Date()
@@ -505,7 +539,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             w.showActiveTab(steal: true)
         }
         rebuildSidebars()
-        scheduleSave()
+        if PrivateBrowsing.savesSession(isPrivate: sp.isPrivate) { scheduleSave() }
     }
 
     /// Every path that puts a tab on screen comes here: loads a discarded page and thaws a frozen one
@@ -562,13 +596,14 @@ final class BrowserController: NSObject, NSWindowDelegate {
         // Refresh once so intermediate selections don't load tabs about to close.
         for tab in tabs { finishClose(tab, remember: true, refresh: false) }
         refreshWindows(showing: space)
-        scheduleSave()
+        if PrivateBrowsing.savesSession(isPrivate: space.isPrivate) { scheduleSave() }
     }
 
     private func finishClose(_ tab: Tab, remember: Bool, refresh: Bool = true) {
-        guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
+        guard let sp = spaceOf(tab) else { return }
         let mode = config.string("close-tab-selects")
         let next = Self.tabAfterClosing(tab, order: sp.pinned + sp.today.reversed(), mode: mode)
+        let keeps = PrivateBrowsing.archivesClosedTab(isPrivate: sp.isPrivate)
         if tab.pinned {
             // Closing a pinned tab unloads it and sends it back to its pinned URL (Arc behavior).
             replaceSelection(of: tab, in: sp, with: next?.id)
@@ -576,7 +611,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             tab.url = tab.pinnedURL ?? tab.url
         } else {
             let keep = config.int("closed-tab-history")
-            if remember, let u = tab.url {
+            if remember, keeps, let u = tab.url {
                 let st = config.bool("tab-discard-keep-history") ? (tab.webView?.interactionState ?? tab.savedInteraction?.state) : nil
                 if keep > 0 { closedTabs.append((u, sp.spec.name, tab.title, st)) }
                 archive.add(url: u, title: tab.title, space: sp.spec.name, auto: false)
@@ -588,7 +623,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
         guard refresh else { return }
         refreshWindows(showing: sp)
-        scheduleSave()
+        if PrivateBrowsing.savesSession(isPrivate: sp.isPrivate) { scheduleSave() }
     }
 
     /// Reopens an archived tab in the Space it was closed in (the current one if that Space is gone).
@@ -608,11 +643,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     /// Closes every unpinned tab in every Space (measurement runs).
     func closeAllUnpinnedTabs() {
-        for s in spaces { for t in s.today { close(t) } }
+        for s in allSpaces { for t in s.today { close(t) } }
     }
 
     func togglePin(_ tab: Tab) {
-        guard let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
+        guard let sp = spaceOf(tab), !sp.isPrivate else { return }
         sp.move(tab.id, to: tab.pinned ? .today(index: 0) : .pinned(folder: nil, index: sp.root.items.count))
         rebuildSidebars()
         scheduleSave()
@@ -621,15 +656,16 @@ final class BrowserController: NSObject, NSWindowDelegate {
     // MARK: Sidebar editing (drag and drop, folders)
 
     /// Moves a tab or folder to a place in `space`. A tab from another Space changes Spaces first.
+    /// Private tabs stay in their Private window, and normal tabs never move into one.
     func moveItem(_ id: UUID, to place: DropPlace, in space: Space) {
         if !space.allTabs.contains(where: { $0.id == id }) && space.root.folder(id) == nil {
-            guard let tab = spaces.flatMap(\.allTabs).first(where: { $0.id == id }),
-                  let i = spaces.firstIndex(where: { $0 === space }) else { return }
+            guard !space.isPrivate, let from = allSpaces.first(where: { $0.allTabs.contains { $0.id == id } }), !from.isPrivate,
+                  let tab = from.allTabs.first(where: { $0.id == id }), let i = spaces.firstIndex(where: { $0 === space }) else { return }
             move(tab, toSpace: i)
         }
         guard space.move(id, to: place) else { return }
         rebuildSidebars()
-        scheduleSave()
+        if PrivateBrowsing.savesSession(isPrivate: space.isPrivate) { scheduleSave() }
     }
 
     /// Opens a link dropped on the sidebar where it was dropped.
@@ -648,7 +684,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         if config.bool("sidebar-auto-hide") && !current.sidebarShown { current.setSidebar(shown: true) }
         rebuildSidebars()
         sidebar.beginRename(f)
-        scheduleSave()
+        if PrivateBrowsing.savesSession(isPrivate: space.isPrivate) { scheduleSave() }
         return f
     }
 
@@ -706,7 +742,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     }
 
     func move(_ tab: Tab, toSpace i: Int) {
-        guard spaces.indices.contains(i), let from = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
+        guard spaces.indices.contains(i), let from = spaceOf(tab), !from.isPrivate, !spaces[i].isPrivate else { return }
         from.detach(tab.id)
         replaceSelection(of: tab, in: from, with: (from.pinned + from.today).last?.id)
         // The page belongs to the old Space's cookie jar, so it reloads in the new one (without the
@@ -724,6 +760,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private var dataStores: [UUID: WKWebsiteDataStore] = [:]
 
     private func dataStore(for space: Space) -> WKWebsiteDataStore {
+        // A Private window's pages share one in-memory store: no cookies, cache or storage outlive it.
+        if let store = space.nonPersistentStore { return store }
         guard let id = separateCookies ? space.storeID : SpaceSpec.sharedStoreID else { return .default() }
         // One instance per identifier, so tabs of a Space share one in-memory session.
         if let s = dataStores[id] { return s }
@@ -790,7 +828,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             w.observe(\.title, options: [.new]) { [weak self, weak tab] w, _ in
                 guard let tab, let t = w.title, !t.isEmpty else { return }
                 tab.title = t
-                if let self, let u = tab.url, let sp = self.spaces.first(where: { $0.allTabs.contains { $0 === tab } }) {
+                if let self, let sp = self.spaceOf(tab), PrivateBrowsing.recordsHistory(isPrivate: sp.isPrivate), let u = tab.url {
                     self.history.updateTitle(url: u, space: sp.spec.name, title: t)
                 }
                 self?.tabChanged(tab)
@@ -814,11 +852,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
     private func tabChanged(_ tab: Tab) {
         for w in windows where w.activeTab === tab { w.window.title = tab.displayTitle }
         rebuildSidebars()
-        scheduleSave()
+        if let sp = spaceOf(tab), PrivateBrowsing.savesSession(isPrivate: sp.isPrivate) { scheduleSave() }
     }
 
     func tab(for w: WKWebView) -> (Tab, Space)? {
-        for s in spaces { if let t = s.allTabs.first(where: { $0.webView === w }) { return (t, s) } }
+        for s in allSpaces { if let t = s.allTabs.first(where: { $0.webView === w }) { return (t, s) } }
         return nil
     }
 
@@ -839,7 +877,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     /// A popup shares its opener's controller, so only the last web view using it detaches it.
     private func releaseContentController(of w: WKWebView) {
         let ucc = w.configuration.userContentController
-        let others = spaces.flatMap(\.allTabs).compactMap(\.webView) + windows.compactMap { $0.peek?.webView }
+        let others = allSpaces.flatMap(\.allTabs).compactMap(\.webView) + windows.compactMap { $0.peek?.webView }
             + popupWindows.values.compactMap { $0.window.contentView as? WKWebView }
         if !others.contains(where: { $0 !== w && $0.configuration.userContentController === ucc }) {
             MediaTracker.uninstall(from: ucc)
@@ -1041,7 +1079,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     /// Puts the current compiled lists on every live web view (new ones get them in load).
     private func applyContentRules() {
         var done = Set<ObjectIdentifier>()
-        let views = spaces.flatMap(\.allTabs).compactMap(\.webView) + windows.compactMap { $0.peek?.webView }
+        let views = allSpaces.flatMap(\.allTabs).compactMap(\.webView) + windows.compactMap { $0.peek?.webView }
         for w in views {
             let ucc = w.configuration.userContentController
             guard done.insert(ObjectIdentifier(ucc)).inserted else { continue }
@@ -1057,7 +1095,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let u = UserCSSInjector()
         u.onChange = { [weak self] in
             guard let self else { return }
-            for s in self.spaces { for t in s.allTabs { if let w = t.webView { self.userCSS.update(w) } } }
+            for s in self.allSpaces { for t in s.allTabs { if let w = t.webView { self.userCSS.update(w) } } }
         }
         return u
     }()
@@ -1085,7 +1123,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private func fetchFavicon(for tab: Tab) {
         guard config.bool("sidebar-show-favicons"), let w = tab.webView, let host = tab.url?.host,
-              let sp = spaces.first(where: { $0.allTabs.contains { $0 === tab } }) else { return }
+              let sp = spaceOf(tab) else { return }
         // Per Space when Spaces have separate cookies, so one Space's history never shows in another.
         let key = separateCookies ? "\(sp.spec.name)|\(host)" : host
         if let img = faviconCache[key] { tab.favicon = img; return }
@@ -1172,9 +1210,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
             state.spaces[s.spec.name]?.arcSpaceID = s.arcSpaceID
             state.spaces[s.spec.name]?.importedToday = s.importedToday.isEmpty ? nil : s.importedToday
         }
-        state.activeSpace = activeSpace.spec.name
+        let activeRegular = current.isPrivate ? (windows.first(where: { !$0.isPrivate }) ?? current!) : current!
+        state.activeSpace = activeRegular.activeSpace.spec.name
         state.spaceOrder = spaces.map(\.spec.name)
-        state.windows = windows.map(savedWindow)
+        // Private windows and their tabs are never written to the saved session.
+        state.windows = windows.filter { PrivateBrowsing.savesSession(isPrivate: $0.isPrivate) }.map(savedWindow)
         // Keep WebKit interaction snapshots in memory only. They can contain form data.
         state.recentlyClosed = config.bool("history") ? ClosedStacks(tabs: closedTabs.map {
             .init(url: $0.url.absoluteString, space: $0.space, title: $0.title)
@@ -1357,8 +1397,14 @@ final class BrowserController: NSObject, NSWindowDelegate {
     // MARK: NSWindowDelegate
 
     func windowDidChangeScreen(_ notification: Notification) { wallpaper.check() }
-    func windowDidMove(_ notification: Notification) { scheduleSave() }
-    func windowDidEndLiveResize(_ notification: Notification) { scheduleSave() }
+    func windowDidMove(_ notification: Notification) {
+        guard let w = browserWindow(for: notification.object as? NSWindow), PrivateBrowsing.savesSession(isPrivate: w.isPrivate) else { return }
+        scheduleSave()
+    }
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let w = browserWindow(for: notification.object as? NSWindow), PrivateBrowsing.savesSession(isPrivate: w.isPrivate) else { return }
+        scheduleSave()
+    }
     func windowDidEnterFullScreen(_ notification: Notification) { browserWindow(for: notification.object as? NSWindow)?.root.needsLayout = true }
     func windowDidExitFullScreen(_ notification: Notification) { browserWindow(for: notification.object as? NSWindow)?.root.needsLayout = true }
 
@@ -1381,10 +1427,15 @@ final class BrowserController: NSObject, NSWindowDelegate {
             panel.contentView = nil
             return
         }
-        guard windows.count > 1, let w = browserWindow(for: notification.object as? NSWindow) else { return }
+        guard let w = browserWindow(for: notification.object as? NSWindow) else { return }
+        // A Private window is torn down: its tabs and store are never kept, saved or reopened.
+        if w.isPrivate { closePrivateWindow(w); return }
+        guard windows.count > 1 else { return }
         closePeek(in: w)
-        closedWindows.append(savedWindow(w))
-        if closedWindows.count > 10 { closedWindows.removeFirst() }
+        if PrivateBrowsing.remembersClosedWindow(isPrivate: w.isPrivate) {
+            closedWindows.append(savedWindow(w))
+            if closedWindows.count > 10 { closedWindows.removeFirst() }
+        }
         w.content.subviews.forEach { $0.removeFromSuperview() }
         w.window.delegate = nil
         windows.removeAll { $0 === w }
@@ -1487,11 +1538,13 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             popup.window.title = webView.url?.host ?? "ArcLite"
             return
         }
-        if let sp = peekSpaces[ObjectIdentifier(webView)], config.bool("history"), let u = webView.url {
+        if let sp = peekSpaces[ObjectIdentifier(webView)], PrivateBrowsing.recordsHistory(isPrivate: sp.isPrivate), config.bool("history"), let u = webView.url {
             history.record(url: u, title: webView.title ?? "", space: sp.spec.name)
         }
         guard let (t, s) = tab(for: webView) else { return }
-        if config.bool("history"), let u = webView.url { history.record(url: u, title: webView.title ?? t.title, space: s.spec.name) }
+        if PrivateBrowsing.recordsHistory(isPrivate: s.isPrivate), config.bool("history"), let u = webView.url {
+            history.record(url: u, title: webView.title ?? t.title, space: s.spec.name)
+        }
         fetchFavicon(for: t)
         restoreVolume(t)
         if config.bool("tab-discard-keep-history") { t.scroll.restore(in: webView) }

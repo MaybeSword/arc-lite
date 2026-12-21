@@ -79,7 +79,7 @@ enum Schema {
         "volume-up", "volume-down", "volume-reset",
         "full-page-screenshot", "copy-markdown", "duplicate-tab", "close-other-tabs", "clear-today", "mute-tab", "picture-in-picture", "reader-mode",
         "translate-page", "split-view", "keep-little-window",
-        "downloads", "new-window", "new-folder", "reopen-closed-window",
+        "downloads", "new-window", "new-private-window", "new-folder", "reopen-closed-window",
         "unbind",
     ]
 
@@ -359,7 +359,7 @@ enum Schema {
                       "cmd+5=goto-tab:5", "cmd+6=goto-tab:6", "cmd+7=goto-tab:7", "cmd+8=goto-tab:8", "cmd+9=last-tab",
                       "cmd+d=pin-tab", "cmd+shift+comma=reload-config", "cmd+comma=open-settings",
                       "cmd+equal=zoom-in", "cmd+minus=zoom-out", "cmd+0=zoom-reset",
-                      "cmd+shift+c=copy-url", "cmd+f=find", "cmd+n=new-window",
+                      "cmd+shift+c=copy-url", "cmd+f=find", "cmd+n=new-window", "cmd+shift+n=new-private-window",
                       "cmd+shift+equal=zoom-in", "cmd+g=find-next", "cmd+shift+g=find-previous", "cmd+p=print",
                       "cmd+alt+i=web-inspector", "cmd+alt+u=view-source",
                       "cmd+alt+up=volume-up", "cmd+alt+down=volume-down", "cmd+alt+0=volume-reset",

@@ -110,8 +110,17 @@ final class Space {
     /// Identity of this Space's website data store. Kept in state.json, so renaming the Space keeps
     /// its logins and cookies.
     var storeID: UUID
+    /// A Private window's Space: never saved, never in the Space switcher, never in history.
+    let isPrivate: Bool
+    /// The one in-memory store every page of a Private window shares (made on first use).
+    private lazy var privateWebsiteDataStore = WKWebsiteDataStore.nonPersistent()
 
-    init(spec: SpaceSpec, storeID: UUID? = nil) { self.spec = spec; self.storeID = storeID ?? spec.dataStoreID }
+    init(spec: SpaceSpec, storeID: UUID? = nil, isPrivate: Bool = false) {
+        self.spec = spec; self.storeID = storeID ?? spec.dataStoreID; self.isPrivate = isPrivate
+    }
+
+    /// The non-persistent store of a Private Space; nil for normal Spaces (see `dataStore(for:)`).
+    var nonPersistentStore: WKWebsiteDataStore? { isPrivate ? privateWebsiteDataStore : nil }
 
     /// Pinned tabs in sidebar order, folders flattened.
     var pinned: [Tab] { root.tabs }

@@ -40,6 +40,11 @@ final class BrowserWindow: NSObject {
     private(set) var peek: PeekView?
     /// Index into browser.spaces of the Space this window shows.
     var spaceIndex = 0
+    /// A Private window's own Space (see PrivateWindow.swift). nil for normal windows.
+    var privateSpace: Space?
+    var isPrivate: Bool { privateSpace != nil }
+    /// The Space tint: Private windows use indigo so they stand out from normal windows.
+    var spaceColor: NSColor { activeSpace.isPrivate ? .systemIndigo : browser.theme.spaceColor(spaceIndex) }
     var sidebarShown = true
     /// Selected tab per Space in this window. No entry = the Space's last selection anywhere.
     private var selection: [ObjectIdentifier: UUID?] = [:]
@@ -89,7 +94,7 @@ final class BrowserWindow: NSObject {
     }
 
     var config: Config { browser.config }
-    var activeSpace: Space { browser.spaces[min(spaceIndex, browser.spaces.count - 1)] }
+    var activeSpace: Space { privateSpace ?? browser.spaces[min(spaceIndex, browser.spaces.count - 1)] }
 
     func selectedID(in s: Space) -> UUID? {
         if let v = selection[ObjectIdentifier(s)] { return v }
@@ -153,16 +158,17 @@ final class BrowserWindow: NSObject {
             }
         }
         lastShownID = t?.id
-        window.title = t?.displayTitle ?? "ArcLite"
+        window.title = t?.displayTitle ?? (isPrivate ? PrivateBrowsing.spec.name : "ArcLite")
         sidebar.rebuild()
     }
 
     func switchSpace(to i: Int) {
-        guard browser.spaces.indices.contains(i), i != spaceIndex else { return }
+        // A Private window stays on its own Private Space.
+        guard !isPrivate, browser.spaces.indices.contains(i), i != spaceIndex else { return }
         browser.closePeek(in: self)
         spaceIndex = i
         activeTab?.lastActive = Date()
-        glass.apply(config: config, theme: browser.theme, spaceColor: browser.theme.spaceColor(i))
+        glass.apply(config: config, theme: browser.theme, spaceColor: spaceColor)
         showActiveTab()
     }
 
@@ -171,7 +177,7 @@ final class BrowserWindow: NSObject {
     func applyTheme(_ theme: ResolvedTheme) {
         window.appearance = NSAppearance(named: theme.dark ? .darkAqua : .aqua)
         applyWindowChrome(style: UIStyle(config: config))
-        glass.apply(config: config, theme: theme, spaceColor: theme.spaceColor(spaceIndex))
+        glass.apply(config: config, theme: theme, spaceColor: spaceColor)
         content.layer?.cornerRadius = config.cgFloat("page-corner-radius")
         sidebar.rebuild()
         root.needsLayout = true
