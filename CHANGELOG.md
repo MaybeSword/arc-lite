@@ -12,6 +12,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 - Little Arc: links from other apps open in a small window of their own; ⌘O or **Open in ArcLite** keeps one as a tab (`external-links`).
 - Split view: two tabs side by side (⌥⌘\, View ▸ Split View, or Open in Split View on a tab). Moving between the two keeps the split; any other tab ends it.
 - Mute a tab (⇧⌘M, or the speaker that appears on tabs playing sound).
+- Mini-player: a tab playing audio in the background shows its title in the sidebar with play/pause and close, and the system media keys control it (`mini-player`).
 - Picture in picture for any video (⇧⌘P).
 - Tracking parameters (utm_*, fbclid, gclid, YouTube and Spotify si, ...) are removed from links before they load and from copied URLs (`clean-links`).
 - Copy Link as Markdown (⇧⌥⌘C), Duplicate Tab (⇧⌘D), Close Other Tabs.

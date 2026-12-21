@@ -55,6 +55,11 @@ final class BrowserController: NSObject, NSWindowDelegate {
     let locationAccess = LocationAccess()
     /// Site permissions, per-host zoom, find and web notifications (PageTools.swift).
     let pageTools = PageToolsState(directory: SavedState.directory)
+    /// The tab the sidebar mini-player shows and the media keys control (see MiniPlayer.swift).
+    var mediaState = MiniPlayer.State()
+    /// Tab whose pause was just requested; its late "playing" reports are ignored until it reports paused.
+    var pauseInFlight: UUID?
+    let mediaKeys = MediaKeys()
 
     /// Peek web views and the Space whose cookies they use.
     private var peekSpaces: [ObjectIdentifier: Space] = [:]
@@ -86,6 +91,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         contentBlocker.onChange = { [weak self] in self?.applyContentRules() }
         wirePageTools()
         wallpaper.onPalette = { [weak self] _ in self?.applyTheme() }
+        wireMediaKeys()
 
         ConfigManager.shared.notify = { [weak self] msg in self?.showNotice(msg) }
         ConfigManager.shared.observe { [weak self] cfg, changed in self?.apply(config: cfg, changed: changed) }
@@ -109,6 +115,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             self?.saveNow()
             self?.history.saveNow(sync: true)
             self?.archive.save(sync: true)
+            self?.mediaKeys.clear()
         }
         DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main) { [weak self] _ in
             self?.applyTheme()
@@ -189,6 +196,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 RemoteControl.shared.update(enabled: c.bool("remote-control"), port: c.int("remote-control-port"))
             }
         }
+        if changed.contains("mini-player") { applyMiniPlayerSetting() }
         if changed.contains(where: { $0.hasPrefix("space") }) { syncSpaces() }
         wallpaper.configure(interval: c.duration("wallpaper-poll-interval"), colors: c.int("wallpaper-palette-colors"),
                             enabled: c.string("theme") == "wallpaper")
@@ -785,6 +793,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         tab.frozen = false
         tab.loadedAt = Date()
         tab.playingFrames = []
+        tab.mediaFrames = [:]
+        tab.playingSince = nil
         tab.dirtyFrames = []
         tab.observations = [
             w.observe(\.title, options: [.new]) { [weak self, weak tab] w, _ in
@@ -813,6 +823,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     private func tabChanged(_ tab: Tab) {
         for w in windows where w.activeTab === tab { w.window.title = tab.displayTitle }
+        updateMediaKeys()
         rebuildSidebars()
         scheduleSave()
     }
@@ -833,7 +844,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
         tab.frozen = false
         tab.loadedAt = nil
         tab.playingFrames = []
+        tab.mediaFrames = [:]
+        tab.playingSince = nil
         tab.dirtyFrames = []
+        clearMedia(for: tab)
     }
 
     /// A popup shares its opener's controller, so only the last web view using it detaches it.
@@ -1405,10 +1419,7 @@ extension BrowserController: WKScriptMessageHandler {
         if m.name == TabLifecycle.Scroll.handler, m.frameInfo.isMainFrame { t.scroll.report(m.body) }
         guard m.name == MediaTracker.handlerName else { return }
         if let (frame, playing) = MediaTracker.parse(m.body) {
-            let was = t.playingFrames.isEmpty
-            if playing { t.playingFrames.insert(frame) } else { t.playingFrames.remove(frame) }
-            // The sidebar shows a speaker on tabs playing sound.
-            if was != t.playingFrames.isEmpty { rebuildSidebars() }
+            mediaReport(tab: t, frame: frame, playing: playing, frameInfo: m.frameInfo)
         } else if let (frame, dirty) = MediaTracker.parseDirty(m.body) {
             if dirty { t.dirtyFrames.insert(frame) } else { t.dirtyFrames.remove(frame) }
         }
@@ -1494,6 +1505,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         if config.bool("history"), let u = webView.url { history.record(url: u, title: webView.title ?? t.title, space: s.spec.name) }
         fetchFavicon(for: t)
         restoreVolume(t)
+        mediaNavigationFinished(t)
         if config.bool("tab-discard-keep-history") { t.scroll.restore(in: webView) }
         else { t.scroll = .init() }
         if t === activeTab { sidebar.updateAddress() }

@@ -98,6 +98,7 @@ extension BrowserController {
     func setMuted(_ t: Tab, _ muted: Bool) {
         t.muted = muted
         if let w = t.webView { Self.applyMute(muted, to: w) }
+        refreshMiniPlayer()
         rebuildSidebars()
     }
 

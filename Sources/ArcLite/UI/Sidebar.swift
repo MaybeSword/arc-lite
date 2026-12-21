@@ -13,6 +13,8 @@ final class SidebarView: NSView {
     private let scroll = NSScrollView()
     private let list = FlippedStack()
     private let switcher = NSStackView()
+    /// The background tab playing audio (see MiniPlayer); hidden when there is none.
+    let miniPlayer: MiniPlayerRow
     /// Scrolls the switcher sideways when there are more Spaces than fit.
     private let switcherScroll = NSScrollView()
     private var sidebarButton: ToolbarButton!
@@ -42,6 +44,7 @@ final class SidebarView: NSView {
 
     init(host: BrowserWindow) {
         self.host = host
+        self.miniPlayer = MiniPlayerRow(host: host)
         super.init(frame: .zero)
         glass.frame = bounds
         glass.autoresizingMask = [.width, .height]
@@ -88,7 +91,8 @@ final class SidebarView: NSView {
         switcherScroll.automaticallyAdjustsContentInsets = false
         switcherScroll.documentView = switcher
 
-        for v in [leftGroup!, navGroup!, addressBar, spaceTitle, scroll, switcherScroll] as [NSView] { addSubview(v) }
+        miniPlayer.isHidden = true
+        for v in [leftGroup!, navGroup!, addressBar, spaceTitle, scroll, miniPlayer, switcherScroll] as [NSView] { addSubview(v) }
         list.addSubview(dropLine)
         NSLayoutConstraint.activate([
             list.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
@@ -132,7 +136,16 @@ final class SidebarView: NSView {
             switcher.layoutSubtreeIfNeeded()
             b.scrollToVisible(b.bounds.insetBy(dx: -8, dy: 0))
         }
-        scroll.frame = NSRect(x: pad / 2, y: y, width: w - pad, height: max(0, bottom - pad / 2 - y))
+        // The mini-player sits between the tab list and the Space switcher while a background tab plays.
+        var listBottom = bottom - pad / 2
+        if miniPlayer.isHidden {
+            miniPlayer.frame = .zero
+        } else {
+            let ph = miniPlayer.preferredHeight
+            miniPlayer.frame = NSRect(x: pad, y: bottom - pad / 2 - ph, width: w - 2 * pad, height: ph)
+            listBottom = miniPlayer.frame.minY - (pad / 3).rounded()
+        }
+        scroll.frame = NSRect(x: pad / 2, y: y, width: w - pad, height: max(0, listBottom - y))
     }
 
     @objc private func toggleSidebar() { browser.perform("toggle-sidebar") }
@@ -242,6 +255,9 @@ final class SidebarView: NSView {
                                 theme: theme, style: style, host: host)
             switcher.addArrangedSubview(b)
         }
+        let playing = browser.miniPlayerTab(for: host)
+        miniPlayer.isHidden = playing == nil
+        if let playing { miniPlayer.update(tab: playing, playing: browser.miniPlayerIsPlaying, style: style, theme: theme, accent: spaceColor) }
         updateAddress()
         needsLayout = true
     }

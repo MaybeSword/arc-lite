@@ -65,6 +65,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `arc-import-path` | path | `~/Library/Application Support/Arc/StorableSidebar.json` | Arc sidebar file read by the import-arc command (Spaces and pinned tabs). |
 | `log-file` | path | `~/Library/Logs/ArcLite/arclite.log` | Where config problems and other notices are logged. Relative paths are relative to the config folder. |
 | `notice-duration` | duration (e.g. 90s, 15m, 1h) | `6s` | How long the small notice at the bottom of the window stays. |
+| `mini-player` | bool | `true` | Show a mini-player in the sidebar when a tab plays audio in the background (title, play/pause, close), and let the system media keys control it. |
 
 ### Theme
 

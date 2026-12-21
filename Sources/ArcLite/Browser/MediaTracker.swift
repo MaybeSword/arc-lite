@@ -34,6 +34,22 @@ enum MediaTracker {
         if ((t.tagName === 'INPUT' && !skip.includes((t.type || '').toLowerCase())) || t.tagName === 'TEXTAREA' || t.isContentEditable) setDirty(true);
       }, true);
       document.addEventListener('submit', () => setDirty(false), true);
+      // Play/pause helpers for the sidebar mini-player and the media keys (same page world).
+      const media = () => Array.from(document.querySelectorAll('audio,video'));
+      window.__arcliteMedia = {
+        play() {
+          let n = 0;
+          for (const m of media()) if (m.paused && !m.ended && m.currentTime > 0) {
+            const p = m.play(); if (p && p.catch) p.catch(() => {}); n++;
+          }
+          return n;
+        },
+        pause() {
+          let n = 0;
+          for (const m of media()) if (!m.paused && !m.ended) { m.pause(); n++; }
+          return n;
+        },
+      };
       addEventListener('pagehide', () => { if (last) { last = false;
         try { window.webkit.messageHandlers.\(handlerName).postMessage({ id, playing: false }); } catch (e) {} }
         setDirty(false); });
