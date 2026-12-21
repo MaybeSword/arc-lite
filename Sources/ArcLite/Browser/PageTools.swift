@@ -4,8 +4,30 @@ import WebKit
 /// State for page tools: site permissions, per-host zoom, find, notifications.
 /// BrowserController holds one; the behaviour lives in the extension below.
 final class PageToolsState {
-    var permissions: SitePermissions
-    var zoom: ZoomMemory
+    final class SiteState {
+        var permissions = SitePermissions()
+        var zoom = ZoomMemory()
+    }
+    private let normal = SiteState()
+    private let sessions = NSMapTable<WKWebsiteDataStore, SiteState>.weakToStrongObjects()
+
+    func sites(_ store: WKWebsiteDataStore) -> SiteState {
+        if store.isPersistent { return normal }
+        if let state = sessions.object(forKey: store) { return state }
+        let state = SiteState()
+        sessions.setObject(state, forKey: store)
+        return state
+    }
+
+    func resetPermissions() {
+        normal.permissions.clear()
+        savePermissions()
+        for case let store as WKWebsiteDataStore in sessions.keyEnumerator() {
+            sites(store).permissions.clear()
+            notifications.updatePermissions(sites(store).permissions, privateStore: store)
+        }
+    }
+
     var lastFind = ""
     let notifications = WebNotifications()
     /// Permission prompts wait their turn: one sheet per window at a time.
@@ -16,15 +38,15 @@ final class PageToolsState {
     init(directory: URL) {
         permissionsFile = directory.appendingPathComponent("site-permissions.json")
         zoomFile = directory.appendingPathComponent("zoom.json")
-        permissions = JSONFile.load(SitePermissions.self, from: permissionsFile) ?? SitePermissions()
-        zoom = JSONFile.load(ZoomMemory.self, from: zoomFile) ?? ZoomMemory()
+        normal.permissions = JSONFile.load(SitePermissions.self, from: permissionsFile) ?? SitePermissions()
+        normal.zoom = JSONFile.load(ZoomMemory.self, from: zoomFile) ?? ZoomMemory()
     }
 
     func savePermissions() {
-        JSONFile.save(permissions.persistentPart, to: permissionsFile)
-        notifications.updatePermissions(permissions)
+        JSONFile.save(normal.permissions.persistentPart, to: permissionsFile)
+        notifications.updatePermissions(normal.permissions)
     }
-    func saveZoom() { JSONFile.save(zoom, to: zoomFile) }
+    func saveZoom() { JSONFile.save(normal.zoom, to: zoomFile) }
 
     /// Runs `ask` when no other prompt is showing; it calls its argument when the user answered.
     func enqueue(_ ask: @escaping (@escaping () -> Void) -> Void) {
@@ -48,7 +70,7 @@ extension BrowserController {
         Self.setPrivatePreference(cfg.preferences, "allowsPictureInPictureMediaPlayback", true)
         // Video may start on its own (YouTube autoplay, muted previews); WebKit's own rules still apply.
         cfg.mediaTypesRequiringUserActionForPlayback = []
-        pageTools.notifications.install(on: cfg, permissions: pageTools.permissions)
+        pageTools.notifications.install(on: cfg, permissions: pageTools.sites(cfg.websiteDataStore).permissions)
     }
 
     /// Sets a WKPreferences flag that has no public API, only when this WebKit has it.
@@ -84,14 +106,14 @@ extension BrowserController {
 
     private func setZoom(_ level: Double, on wv: WKWebView) {
         wv.pageZoom = CGFloat(level)
-        pageTools.zoom.set(level, for: wv.url)
+        pageTools.sites(wv.configuration.websiteDataStore).zoom.set(level, for: wv.url)
         if PrivateBrowsing.savesZoom(isPrivate: !wv.configuration.websiteDataStore.isPersistent) { pageTools.saveZoom() }
         if let k = ZoomMemory.key(for: wv.url) { showNotice("\(k): \(Int((level * 100).rounded()))%") }
     }
 
     /// Restores the saved zoom of the page's host; called when a navigation commits.
     func applySavedZoom(_ wv: WKWebView) {
-        let level = CGFloat(pageTools.zoom.level(for: wv.url))
+        let level = CGFloat(pageTools.sites(wv.configuration.websiteDataStore).zoom.level(for: wv.url))
         if abs(wv.pageZoom - level) > 0.001 { wv.pageZoom = level }
     }
 
@@ -179,11 +201,13 @@ extension BrowserController {
     func askPermission(_ kinds: [SitePermission], originKey key: String, host: String, in webView: WKWebView,
                        decide: @escaping (Bool) -> Void) {
         guard webView.url.flatMap(SitePermissions.origin(of:)) == key else { decide(false); return }
-        if let d = pageTools.permissions.decision(for: key, kinds) { decide(d); return }
+        let store: WKWebsiteDataStore = webView.configuration.websiteDataStore
+        let sites = pageTools.sites(store)
+        if let d = sites.permissions.decision(for: key, kinds) { decide(d); return }
         pageTools.enqueue { [weak self, weak webView] done in
             guard let self, let webView, webView.url.flatMap(SitePermissions.origin(of:)) == key else { decide(false); done(); return }
             // Answered while this prompt waited (two frames asking at once).
-            if let d = self.pageTools.permissions.decision(for: key, kinds) { decide(d); done(); return }
+            if let d = sites.permissions.decision(for: key, kinds) { decide(d); done(); return }
             let a = NSAlert()
             a.messageText = SitePermissions.prompt(host: host, kinds)
             a.informativeText = kinds.allSatisfy(SitePermissions.persistent.contains)
@@ -194,10 +218,12 @@ extension BrowserController {
             let finish: (NSApplication.ModalResponse) -> Void = { r in
                 guard webView.url.flatMap(SitePermissions.origin(of:)) == key else { decide(false); done(); return }
                 let allowed = r == .alertFirstButtonReturn
-                self.pageTools.permissions.set(allowed, for: key, kinds)
+                sites.permissions.set(allowed, for: key, kinds)
                 if kinds.contains(where: SitePermissions.persistent.contains),
                    PrivateBrowsing.savesPermissions(isPrivate: !webView.configuration.websiteDataStore.isPersistent) {
                     self.pageTools.savePermissions()
+                } else if !store.isPersistent && kinds.contains(.notifications) {
+                    self.pageTools.notifications.updatePermissions(sites.permissions, privateStore: store)
                 }
                 decide(allowed)
                 done()
@@ -211,8 +237,7 @@ extension BrowserController {
     }
 
     func resetSitePermissions() {
-        pageTools.permissions.clear()
-        pageTools.savePermissions()
+        pageTools.resetPermissions()
         showNotice("Site permissions reset")
     }
 }
@@ -304,7 +329,7 @@ extension BrowserController {
     /// Connects web notifications to the permission store and the tabs.
     func wirePageTools() {
         let n = pageTools.notifications
-        n.permission = { [weak self] key in self?.pageTools.permissions.decision(for: key, [.notifications]) }
+        n.permission = { [weak self] key, view in self?.pageTools.sites(view.configuration.websiteDataStore).permissions.decision(for: key, [.notifications]) }
         n.askPermission = { [weak self] key, host, wv, reply in
             guard let self else { reply(false); return }
             self.askPermission([.notifications], originKey: key, host: host, in: wv, decide: reply)

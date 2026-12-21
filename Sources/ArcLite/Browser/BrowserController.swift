@@ -59,7 +59,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                               maxMB: ConfigManager.shared.config.int("page-index-max-mb"))
     /// In-flight saved-copy loads, so didFinish/loadFailed skip history, re-indexing and retry loops.
     private var savedCopyNavigations: [ObjectIdentifier: WKNavigation] = [:]
-    private var privateDownloadOrigins: Set<ObjectIdentifier> = []
+    private let privateDownloadOrigins = NSHashTable<WKDownload>.weakObjects()
     private let contentBlocker = ContentBlocker(directory: SavedState.directory)
     let locationAccess = LocationAccess()
     /// Site permissions, per-host zoom, find and web notifications (PageTools.swift).
@@ -1548,6 +1548,8 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         // WebKit's configuration so window.opener and postMessage (OAuth/SSO popups) keep working.
         // An agent's page can't escape the blocklist by opening a new tab or popup.
         if remoteBlocksNavigation(webView, to: navigationAction.request.url) { return nil }
+        var source = tab(for: webView)
+        let parentSpace = source?.1 ?? popupWindows[ObjectIdentifier(webView)]?.space ?? peekSpaces[ObjectIdentifier(webView)] ?? activeSpace
         if config.bool("block-popup-ads"), !config.all("content-blocker-allow").contains(where: { NavigationPolicy.hostMatches(webView.url?.host, $0) }),
            NavigationPolicy.isAdPopup(linkClick: navigationAction.navigationType == .linkActivated,
                                       sized: windowFeatures.width != nil || windowFeatures.height != nil,
@@ -1558,16 +1560,16 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
                 Log.write("blocked pop-up from \(webView.url?.host ?? "?") to \(navigationAction.request.url?.host ?? "?")")
             }
             let url = navigationAction.request.url
-            let openerSpace = tab(for: webView)?.1
             current.showNotice("Blocked a pop-up to \(url?.host ?? "another site")", onOpen: url.map { url in
-                { [weak self] in self?.openTab(url: url, in: openerSpace) }
+                { [weak self, weak parentSpace] in
+                    guard let self, let parentSpace, self.allSpaces.contains(where: { $0 === parentSpace }) else { return }
+                    self.openTab(url: url, in: parentSpace)
+                }
             })
             return nil
         }
         let w = WKWebView(frame: current.content.bounds, configuration: configuration)
         remoteInheritDriving(from: webView, to: w)
-        var source = tab(for: webView)
-        let parentSpace = source?.1 ?? popupWindows[ObjectIdentifier(webView)]?.space ?? peekSpaces[ObjectIdentifier(webView)] ?? activeSpace
         if config.bool("popup-windows"), windowFeatures.width != nil || windowFeatures.height != nil {
             let size = NavigationPolicy.popupSize(width: windowFeatures.width?.doubleValue,
                 height: windowFeatures.height?.doubleValue, screen: webView.window?.screen?.visibleFrame.size)
@@ -1825,12 +1827,12 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         download.delegate = self
-        if !webView.configuration.websiteDataStore.isPersistent { privateDownloadOrigins.insert(ObjectIdentifier(download)) }
+        if !webView.configuration.websiteDataStore.isPersistent { privateDownloadOrigins.add(download) }
         closeIfDownloadOnly(webView)
     }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
-        if !webView.configuration.websiteDataStore.isPersistent { privateDownloadOrigins.insert(ObjectIdentifier(download)) }
+        if !webView.configuration.websiteDataStore.isPersistent { privateDownloadOrigins.add(download) }
         closeIfDownloadOnly(webView)
     }
 
@@ -1849,7 +1851,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             reserved.contains($0.path) || FileManager.default.fileExists(atPath: $0.path)
         }
         showNotice("Downloading \(dest.lastPathComponent)…")
-        downloads.start(download, file: dest, isPrivate: privateDownloadOrigins.remove(ObjectIdentifier(download)) != nil)
+        downloads.start(download, file: dest, isPrivate: privateDownloadOrigins.contains(download))
         completionHandler(dest)
     }
 

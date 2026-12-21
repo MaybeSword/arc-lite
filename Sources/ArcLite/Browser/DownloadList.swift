@@ -5,6 +5,7 @@ final class DownloadList: ObservableObject {
     struct Transfer: Identifiable {
         let download: WKDownload
         let file: URL
+        let isPrivate: Bool
         let start = Date()
         var id: ObjectIdentifier { ObjectIdentifier(download) }
     }
@@ -12,12 +13,13 @@ final class DownloadList: ObservableObject {
     @Published private(set) var finished: [URL] = []
     private var panel: NSWindow?
     private let file: URL
-    private var privateDownloads: Set<ObjectIdentifier> = []
+    private var saved: [URL] = []
 
     init(file: URL = SavedState.directory.appendingPathComponent("downloads.json")) {
         self.file = file
         if let data = try? Data(contentsOf: file), let urls = try? JSONDecoder().decode([URL].self, from: data) {
-            finished = Array(urls.filter { $0.isFileURL }.prefix(100))
+            saved = Array(urls.filter { $0.isFileURL }.prefix(100))
+            finished = saved
         }
     }
 
@@ -34,8 +36,7 @@ final class DownloadList: ObservableObject {
     }
 
     func start(_ download: WKDownload, file: URL, isPrivate: Bool = false) {
-        active.insert(Transfer(download: download, file: file), at: 0)
-        if isPrivate { privateDownloads.insert(ObjectIdentifier(download)) }
+        active.insert(Transfer(download: download, file: file, isPrivate: isPrivate), at: 0)
         NSApp.dockTile.badgeLabel = String(active.count)
     }
 
@@ -45,7 +46,7 @@ final class DownloadList: ObservableObject {
     }
 
     func finish(_ download: WKDownload, file: URL) {
-        let isPrivate = privateDownloads.remove(ObjectIdentifier(download)) != nil
+        guard let isPrivate = active.first(where: { $0.download === download })?.isPrivate else { return }
         remove(download)
         remember(file, isPrivate: isPrivate)
     }
@@ -53,16 +54,20 @@ final class DownloadList: ObservableObject {
     func remember(_ url: URL, isPrivate: Bool = false) {
         finished.removeAll { $0 == url }
         finished = [url] + finished.prefix(99)
-        if PrivateBrowsing.savesDownloads(isPrivate: isPrivate) { save() }
+        guard PrivateBrowsing.savesDownloads(isPrivate: isPrivate) else { return }
+        saved.removeAll { $0 == url }
+        saved = [url] + saved.prefix(99)
+        save()
     }
 
     func clear() {
         finished = []
+        saved = []
         save()
     }
 
     private func save() {
-        do { try JSONEncoder().encode(finished).write(to: file, options: .atomic) }
+        do { try JSONEncoder().encode(saved).write(to: file, options: .atomic) }
         catch { Log.write("Cannot save downloads list: \(error)") }
     }
 }

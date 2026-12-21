@@ -149,7 +149,7 @@ final class WebNotificationsTests: XCTestCase {
         let bridge = WebNotifications()
         var asked: [String] = []
         bridge.askPermission = { key, _, _, reply in asked.append(key); reply(true) }
-        bridge.permission = { _ in nil }
+        bridge.permission = { _, _ in nil }
 
         XCTAssertEqual(try run("return Notification.permission", in: page(origin: "https://mail.example/", saved: saved, bridge: bridge)) as? String, "granted")
         XCTAssertEqual(try run("return Notification.permission", in: page(origin: "https://nag.example/", saved: saved, bridge: bridge)) as? String, "denied")
@@ -170,6 +170,8 @@ final class WebNotificationsTests: XCTestCase {
         bridge.didCommit(view)
         XCTAssertEqual(try run("return Notification.permission", in: view) as? String, "denied")
         bridge.updatePermissions(SitePermissions())
+        XCTAssertEqual(try run("return Notification.permission", in: view) as? String, "denied")
+        bridge.updatePermissions(SitePermissions(), privateStore: view.configuration.websiteDataStore)
         XCTAssertEqual(try run("return Notification.permission", in: view) as? String, "default")
         bridge.askPermission = { _, _, _, reply in reply(true) }
         XCTAssertEqual(try run("return await Notification.requestPermission()", in: view) as? String, "granted")
@@ -177,7 +179,7 @@ final class WebNotificationsTests: XCTestCase {
 
     func testShowWithoutPermissionFiresError() throws {
         let bridge = WebNotifications()
-        bridge.permission = { _ in false }
+        bridge.permission = { _, _ in false }
         var stale = SitePermissions()
         stale.set(true, for: "https://chat.example", [.notifications])
         let wv = page(origin: "https://chat.example/", saved: stale, bridge: bridge)
