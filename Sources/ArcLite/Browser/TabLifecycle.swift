@@ -146,15 +146,19 @@ enum TabLifecycle {
     /// Stops as soon as the estimated freed memory covers the overage; a tab with unknown size
     /// (`bytes == 0`) still counts as freeing at least one byte, so it isn't skipped forever.
     /// `totalBytes` is the app's actual current memory use; `policy.memoryBudget == 0` means off.
+    /// Like `pressureVictims`, keeps the `pressureKeep` most recently used background tabs loaded,
+    /// so a budget set below the app's own footprint can't unload everything on every tick.
     static func budgetVictims(_ tabs: [TabInfo], totalBytes: UInt64, policy p: Policy) -> [UUID] {
         guard p.memoryBudget > 0, totalBytes > p.memoryBudget else { return [] }
         let over = totalBytes - p.memoryBudget
         let candidates = tabs
             .filter { !$0.isActive && !$0.busy && canSuspend($0, policy: p) }
             .sorted { $0.lastUsed < $1.lastUsed }
+        let keep = max(0, p.pressureKeep)
+        let eligible = candidates.dropLast(min(keep, candidates.count))
         var freed: UInt64 = 0
         var victims: [UUID] = []
-        for t in candidates {
+        for t in eligible {
             victims.append(t.id)
             let step = max(t.bytes, 1)
             if step >= over - freed { break }

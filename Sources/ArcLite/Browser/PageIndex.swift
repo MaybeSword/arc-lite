@@ -17,8 +17,19 @@ final class PageIndex {
     private var db: OpaquePointer?
     private let lock = NSLock()
     private var _maxMB: Int
+    /// Running total of stored content bytes, kept in step with inserts/deletes/clear so callers
+    /// never need `SELECT SUM(bytes)` over the whole table.
+    private var totalBytesCache: Int = 0
+    /// Incremented on each `clear()` so queued async writes from before the clear are skipped.
+    private var _generation: UInt64 = 0
     /// Where the SQLite file lives (nil = in-memory, used by tests that do not need a file).
     let file: URL?
+
+    /// Current clear generation, captured before dispatching async writes.
+    var generation: UInt64 {
+        lock.lock(); defer { lock.unlock() }
+        return _generation
+    }
 
     /// Largest the index may grow, in MB. 0 = off.
     var maxMB: Int {
@@ -68,8 +79,11 @@ final class PageIndex {
             """) {
             sqlite3_close_v2(handle)
             db = nil
-        } else if _maxMB > 0, let db {
-            _ = pruneLocked(db, maxBytes: _maxMB * 1024 * 1024)
+        } else if let db {
+            totalBytesCache = totalBytesLocked(db)
+            if _maxMB > 0 {
+                _ = pruneLocked(db, maxBytes: _maxMB * 1024 * 1024)
+            }
         }
     }
 
@@ -82,19 +96,22 @@ final class PageIndex {
     /// Stores (or replaces) the full-text entry and saved reader copy for `url`.
     /// Returns false when the index is off, the page is empty, it alone exceeds the cap, or SQLite fails.
     @discardableResult
-    func index(url: String, title: String, text: String, html: String = "", at date: Date = Date()) -> Bool {
+    func index(url: String, title: String, text: String, html: String = "", at date: Date = Date(),
+               expectedGeneration: UInt64? = nil) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        if let expectedGeneration, expectedGeneration != _generation { return false }
         guard _maxMB > 0, let db, !url.isEmpty, !text.isEmpty else { return false }
         let maxBytes = _maxMB * 1024 * 1024
         let bytes = text.utf8.count + html.utf8.count + title.utf8.count + url.utf8.count
         guard bytes <= maxBytes else { return false }
+        let previousBytes = totalBytesCache
         guard exec("BEGIN IMMEDIATE") else { return false }
         var ok = delete(url: url, db: db)
         if ok { ok = insert(url: url, title: title, text: text, html: html, at: date, bytes: bytes, db: db) }
         if ok { ok = pruneLocked(db, maxBytes: maxBytes) }
         if ok { ok = exec("COMMIT") }
         if !ok {
-            _ = exec("ROLLBACK")
+            totalBytesCache = exec("ROLLBACK") ? previousBytes : totalBytesLocked(db)
         }
         return ok
     }
@@ -155,6 +172,8 @@ final class PageIndex {
         lock.lock(); defer { lock.unlock() }
         guard let db else { return false }
         guard exec("DELETE FROM pages") else { return false }
+        totalBytesCache = 0
+        _generation &+= 1
         _ = exec("INSERT INTO pages(pages) VALUES('optimize')")
         _ = exec("VACUUM")
         return true
@@ -173,8 +192,8 @@ final class PageIndex {
     /// Bytes of stored page content counted against the cap (for tests and diagnostics).
     var storedBytes: Int {
         lock.lock(); defer { lock.unlock() }
-        guard let db else { return 0 }
-        return totalBytesLocked(db)
+        guard db != nil else { return 0 }
+        return totalBytesCache
     }
 
     /// Turns a user query into an FTS5 MATCH expression: quoted terms with prefixes, all required.
@@ -241,11 +260,19 @@ final class PageIndex {
     }
 
     private func delete(url: String, db: OpaquePointer) -> Bool {
+        var sumStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT COALESCE(SUM(CAST(bytes AS INTEGER)), 0) FROM pages WHERE url = ?", -1, &sumStmt, nil) == SQLITE_OK else { return false }
+        defer { sqlite3_finalize(sumStmt) }
+        bindText(sumStmt, 1, url)
+        guard sqlite3_step(sumStmt) == SQLITE_ROW else { return false }
+        let freed = Int(sqlite3_column_int64(sumStmt, 0))
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "DELETE FROM pages WHERE url = ?", -1, &stmt, nil) == SQLITE_OK else { return false }
         defer { sqlite3_finalize(stmt) }
         bindText(stmt, 1, url)
-        return sqlite3_step(stmt) == SQLITE_DONE
+        guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
+        totalBytesCache -= freed
+        return true
     }
 
     private func insert(url: String, title: String, text: String, html: String, at date: Date, bytes: Int, db: OpaquePointer) -> Bool {
@@ -259,7 +286,9 @@ final class PageIndex {
         bindText(stmt, 4, html)
         sqlite3_bind_double(stmt, 5, date.timeIntervalSince1970)
         sqlite3_bind_int64(stmt, 6, Int64(bytes))
-        return sqlite3_step(stmt) == SQLITE_DONE
+        guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
+        totalBytesCache += bytes
+        return true
     }
 
     private func totalBytesLocked(_ db: OpaquePointer) -> Int {
@@ -271,29 +300,34 @@ final class PageIndex {
 
     /// Deletes the oldest pages until the stored content fits `maxBytes`.
     private func pruneLocked(_ db: OpaquePointer, maxBytes: Int) -> Bool {
-        let total = totalBytesLocked(db)
+        let total = totalBytesCache
         guard total > maxBytes else { return true }
-        var victims: [Int64] = []
+        var victims: [(rowid: Int64, bytes: Int)] = []
         var freed = 0
         let sql = "SELECT rowid, CAST(bytes AS INTEGER) FROM pages ORDER BY CAST(indexed_at AS REAL) ASC, rowid ASC"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return false }
         defer { sqlite3_finalize(stmt) }
         while sqlite3_step(stmt) == SQLITE_ROW {
-            victims.append(sqlite3_column_int64(stmt, 0))
-            freed += Int(sqlite3_column_int64(stmt, 1))
+            let rowBytes = Int(sqlite3_column_int64(stmt, 1))
+            victims.append((sqlite3_column_int64(stmt, 0), rowBytes))
+            freed += rowBytes
             if total - freed <= maxBytes { break }
         }
-        for rowid in victims {
+        for victim in victims {
             var deleteStmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, "DELETE FROM pages WHERE rowid = ?", -1, &deleteStmt, nil) == SQLITE_OK else { return false }
             defer { sqlite3_finalize(deleteStmt) }
-            sqlite3_bind_int64(deleteStmt, 1, rowid)
+            sqlite3_bind_int64(deleteStmt, 1, victim.rowid)
             guard sqlite3_step(deleteStmt) == SQLITE_DONE else { return false }
+            totalBytesCache -= victim.bytes
         }
         return true
     }
 }
+
+/// Serial background queue for PageIndex writes, so FTS5 inserts and pruning never run on the main thread.
+private let pageIndexQueue = DispatchQueue(label: "arc-lite.page-index", qos: .utility)
 
 extension BrowserController {
     /// Extracts the page's reader-mode text and HTML on load and adds it to the on-device index.
@@ -314,7 +348,12 @@ extension BrowserController {
                   let text = object["text"] as? String, !text.isEmpty else { return }
             let title = webView.title?.isEmpty == false ? webView.title! : (object["title"] as? String ?? "")
             let html = object["html"] as? String ?? ""
-            self.pageIndex.index(url: url.absoluteString, title: title, text: text, html: html)
+            let pageIndex = self.pageIndex
+            let indexGeneration = pageIndex.generation
+            pageIndexQueue.async {
+                pageIndex.index(url: url.absoluteString, title: title, text: text, html: html,
+                                expectedGeneration: indexGeneration)
+            }
         }
     }
 }

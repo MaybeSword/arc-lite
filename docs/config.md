@@ -139,7 +139,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. On battery power `battery-freeze
 | `tab-discard-on-memory-pressure` | bool | `true` | When macOS reports memory pressure, unload least recently used background tabs. |
 | `tab-memory-pressure-keep` | integer 0...100 | `2` | Background tabs kept loaded on a memory pressure warning (most recently used). Critical pressure keeps none. |
 | `tab-discard-keep-history` | bool | `true` | Discarded tabs remember back/forward history and scroll position and restore them when reloaded. |
-| `memory-budget` | size (e.g. 2GB, 512MB) or 0 | `0` | When ArcLite's total memory goes over this, least recently used background tabs are unloaded until it's back under budget. 0 = off. |
+| `memory-budget` | size (e.g. 2GB, 512MB) or a bare number of MB, or 0 | `0` | When ArcLite's total memory goes over this, least recently used background tabs are unloaded until it's back under budget. A bare number means MB. 0 = off; below 512MB is clamped up to 512MB. |
 
 ### History
 
@@ -201,7 +201,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. On battery power `battery-freeze
 | `zoom-min` | number 0.1...1 | `0.3` | Smallest page zoom zoom-out goes to. |
 | `zoom-max` | number 1...10 | `3` | Largest page zoom zoom-in goes to. |
 | `user-agent` | string | *(unset)* | Custom user agent. Empty = Safari's. Applies to new tabs. |
-| `link-hints-enabled` | bool | `true` | Press F on a page (not while typing in a field) to label every link with letters; type a label to click it, hold Shift to open it in a background tab. Escape cancels. |
+| `link-hints-enabled` | bool | `false` | Press F on a page (not while typing in a field) to label every link with letters; type a label to click it, hold Shift to open it in a background tab. Escape cancels. Off by default: capturing F steals it from sites with their own F shortcut (YouTube, Vimeo, Gmail). |
 | `page-watch-interval` | duration (e.g. 90s, 15m, 1h) | `5m` | Default minutes between Watch This Page checks (minimum 1m). Each watch can be given its own interval when it is started. |
 | `remote-control` | bool | `false` | Let scripts and coding agents (Claude Code, Codex, through ArcLite --mcp) drive ArcLite: open pages, read them, click, type and take screenshots. Listens on 127.0.0.1 only and needs the token in remote-control.json next to this file. Anything with that token can act as you on sites you're signed in to. |
 | `remote-control-port` | integer 1024...65535 | `9555` | Local port for remote-control. |

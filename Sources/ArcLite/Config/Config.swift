@@ -32,7 +32,7 @@ enum ConfigValue {
         return any && num.isEmpty && total.isFinite ? total : nil
     }
 
-    /// Bytes. "512MB", "2GB", "1.5TB", "0". Plain numbers are bytes.
+    /// Bytes. "512MB", "2GB", "1.5TB", "0". A bare number means MB, not bytes.
     static func bytes(_ v: String) -> UInt64? {
         let s = v.lowercased().replacingOccurrences(of: " ", with: "")
         if s == "0" { return 0 }
@@ -41,10 +41,24 @@ enum ConfigValue {
         if let (suffix, scale) = units.first(where: { s.hasSuffix($0.0) }) {
             parsed = Double(s.dropLast(suffix.count)).map { $0 * scale }
         } else {
-            parsed = Double(s)
+            parsed = Double(s).map { $0 * 1e6 }
         }
         guard let n = parsed, n.isFinite, n >= 0, n < 0x1p64 else { return nil }
         return UInt64(n)
+    }
+
+    /// Smallest non-zero memory budget allowed: below this, background tabs would be unloaded on
+    /// nearly every tick since the app's own footprint already exceeds it.
+    static let minMemoryBudget: UInt64 = 512 * 1_000_000
+
+    /// `memory-budget`, clamped up to `minMemoryBudget` when set but below it (0 stays off).
+    static func memoryBudget(_ v: String) -> UInt64 {
+        guard let raw = bytes(v), raw > 0 else { return 0 }
+        if raw < minMemoryBudget {
+            Log.write("memory-budget: \(v) is below the \(minMemoryBudget / 1_000_000)MB minimum; using that instead")
+            return minMemoryBudget
+        }
+        return raw
     }
 
     static func rgba(_ v: String) -> (CGFloat, CGFloat, CGFloat, CGFloat)? {
@@ -336,7 +350,7 @@ struct Config: Equatable {
     func double(_ key: String) -> Double { Double(string(key)) ?? 0 }
     func cgFloat(_ key: String) -> CGFloat { CGFloat(double(key)) }
     func duration(_ key: String) -> TimeInterval { ConfigValue.duration(string(key)) ?? 0 }
-    func bytes(_ key: String) -> UInt64 { ConfigValue.bytes(string(key)) ?? 0 }
+    func bytes(_ key: String) -> UInt64 { ConfigValue.memoryBudget(string(key)) }
     func color(_ key: String) -> NSColor? { ConfigValue.color(string(key)) }
     func path(_ key: String) -> URL? {
         let s = string(key)
