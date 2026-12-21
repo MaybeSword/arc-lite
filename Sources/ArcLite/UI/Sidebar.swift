@@ -209,7 +209,7 @@ final class SidebarView: NSView {
             }
         }
         pinnedHeader = nil
-        if !space.root.items.isEmpty || dragActive {
+        if !space.root.items.isEmpty || (dragActive && !space.isPrivate) {
             let header = sectionLabel("Pinned", theme: theme)
             pinnedHeader = header
             views.append(header)

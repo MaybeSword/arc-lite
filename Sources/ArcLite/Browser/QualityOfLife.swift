@@ -255,10 +255,7 @@ extension BrowserController {
             panel.contentView = nil
             panel.delegate = nil
             panel.close()
-            // If the Private window it came from is gone, keep the page as a normal tab instead.
-            let target = sp.isPrivate && !self.privateSpaces.contains(where: { $0 === sp })
-                ? (self.windows.first(where: { !$0.isPrivate })?.activeSpace ?? self.spaces[0]) : sp
-            self.openTab(url: w.url ?? url, in: target, webView: w)
+            self.openTab(url: w.url ?? url, in: sp, webView: w)
             if !self.isWindowVisible { self.showWindow() } else { self.window.makeKeyAndOrderFront(nil) }
         }
         keep.target = panel

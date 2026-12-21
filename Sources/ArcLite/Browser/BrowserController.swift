@@ -516,7 +516,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     /// of its own kind: a Private window never shows a saved tab, and vice versa.
     func select(_ tab: Tab, in w: BrowserWindow? = nil) {
         guard let sp = spaceOf(tab) else { return }
-        var w = w ?? current!
+        let w = w ?? current!
         if w.isPrivate && !sp.isPrivate {
             guard let regular = windows.first(where: { !$0.isPrivate }) else { return }
             regular.window.makeKeyAndOrderFront(nil)
@@ -524,7 +524,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
             select(tab, in: regular)
             return
         }
-        if !w.isPrivate && sp.isPrivate {
+        if sp.isPrivate && w.privateSpace !== sp {
             guard let priv = windows.first(where: { $0.privateSpace === sp }) else { return }
             priv.window.makeKeyAndOrderFront(nil)
             select(tab, in: priv)
@@ -1048,7 +1048,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let ua = config.string("user-agent")
         if !ua.isEmpty { w.customUserAgent = ua }
         peekSpaces[ObjectIdentifier(w)] = space
-        current.showPeek(w)
+        let host = current.activeSpace === space ? current : windows.first { $0.activeSpace === space }
+        (host ?? current).showPeek(w)
         if let url { w.open(url) }
     }
 
@@ -1430,7 +1431,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         guard let w = browserWindow(for: notification.object as? NSWindow) else { return }
         // A Private window is torn down: its tabs and store are never kept, saved or reopened.
         if w.isPrivate { closePrivateWindow(w); return }
-        guard windows.count > 1 else { return }
+        // Keep the last regular window for Dock reopen even while browsing privately.
+        guard windows.contains(where: { $0 !== w && !$0.isPrivate }) else { return }
         closePeek(in: w)
         if PrivateBrowsing.remembersClosedWindow(isPrivate: w.isPrivate) {
             closedWindows.append(savedWindow(w))
@@ -1479,7 +1481,9 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
                                       fromMainFrame: navigationAction.sourceFrame.isMainFrame,
                                       openerHost: webView.url?.host, frameHost: navigationAction.sourceFrame.securityOrigin.host,
                                       targetHost: navigationAction.request.url?.host) {
-            Log.write("blocked pop-up from \(webView.url?.host ?? "?") to \(navigationAction.request.url?.host ?? "?")")
+            if webView.configuration.websiteDataStore.isPersistent {
+                Log.write("blocked pop-up from \(webView.url?.host ?? "?") to \(navigationAction.request.url?.host ?? "?")")
+            }
             let url = navigationAction.request.url
             current.showNotice("Blocked a pop-up to \(url?.host ?? "another site")", onOpen: url.map { url in
                 { [weak self] in self?.openTab(url: url) }
@@ -1562,14 +1566,18 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         // Cancelled, "frame load interrupted" (a download or external app took over).
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
         tab(for: webView)?.0.scroll = .init()
-        Log.write("load failed: \(e.domain) \(e.code) \(e.localizedDescription)")
+        if webView.configuration.websiteDataStore.isPersistent {
+            Log.write("load failed: \(e.domain) \(e.code) \(e.localizedDescription)")
+        }
         let visible = isPeek(webView) || tab(for: webView).map { t in windows.contains { $0.activeTab === t.0 } } == true
         if visible { showNotice(e.localizedDescription) }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if isPeek(webView) {
-            Log.write("page process ended in Peek: \(webView.url?.host ?? "?")")
+            if webView.configuration.websiteDataStore.isPersistent {
+                Log.write("page process ended in Peek: \(webView.url?.host ?? "?")")
+            }
             let key = ObjectIdentifier(webView)
             if let last = peekCrashReloads[key], Date().timeIntervalSince(last) < 30 {
                 showNotice("This page keeps crashing. Press Escape to close it, or reload to try again.")
@@ -1580,7 +1588,9 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             return
         }
         guard let (t, _) = tab(for: webView) else { return }
-        Log.write("page process ended: \(t.url?.host ?? "?")")
+        if webView.configuration.websiteDataStore.isPersistent {
+            Log.write("page process ended: \(t.url?.host ?? "?")")
+        }
         // A background tab would otherwise show a blank page when selected: drop it so it reloads then
         // (keeping its back/forward history).
         guard webView.window != nil else { unload(t); rebuildSidebars(); return }

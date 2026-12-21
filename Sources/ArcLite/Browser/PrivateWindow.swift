@@ -36,6 +36,8 @@ extension BrowserController {
     /// with it, and nothing about it is kept for reopening.
     func closePrivateWindow(_ w: BrowserWindow) {
         guard let sp = w.privateSpace else { return }
+        // Popups and Little Arc panels also retain this window’s data store.
+        for popup in popupWindows.values where popup.space === sp { popup.window.close() }
         closePeek(in: w)
         w.content.subviews.forEach { $0.removeFromSuperview() }
         w.window.delegate = nil
