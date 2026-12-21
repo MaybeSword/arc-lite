@@ -171,6 +171,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `youtube-hide-comments` | bool | `false` | Hide comments under YouTube videos. |
 | `instagram-block-reels` | bool | `true` | Block Instagram Reels pages and hide links to them. Posts, stories and messages still work. |
 | `tiktok-block-scrolling` | bool | `true` | Block TikTok's For You, Following and Explore feeds and scrolling to the next video. A link to one video still opens. |
+| `site` | domain: space=name, reader, mute, dark, nojs, block=HH-HH | *(unset)* | Rules for one site (subdomains included). space sends tabs there by default; reader turns on Reader Mode; mute mutes the tab; dark forces a dark-mode filter; nojs turns off JavaScript; block=HH-HH blocks the page during those local hours (wraps past midnight, e.g. 22-6). Repeat for more sites; a later line for the same site overrides an earlier one. *Repeatable.* |
 
 ### Spaces
 

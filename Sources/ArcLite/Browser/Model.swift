@@ -64,6 +64,9 @@ final class Tab {
     var volume: Double = 1
     /// Page muted (mute-tab). Not saved.
     var muted = false
+    /// Set from a `site = domain: reader` rule when the tab is created; cleared once Reader Mode has
+    /// been turned on for its first load. Not saved.
+    var wantsReaderMode = false
     /// When the current web view was created (lifecycle counts it as use).
     var loadedAt: Date?
     /// Frame ids currently playing audible media (see MediaTracker).

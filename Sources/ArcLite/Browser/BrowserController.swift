@@ -499,9 +499,10 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     @discardableResult
     func openTab(url: URL?, in space: Space? = nil, webView: WKWebView? = nil, select sel: Bool = true) -> Tab {
-        let sp = space ?? activeSpace
+        let sp = space ?? siteRuleSpace(for: url) ?? activeSpace
         if sel && commandBar.isOpen { commandBar.hide() }
         let tab = Tab(url: url)
+        applySiteRuleDefaults(to: tab, url: url)
         sp.today.append(tab)
         if let webView { attach(webView, to: tab) }
         if sel {
@@ -785,6 +786,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
         configurePageTools(cfg)
         installSiteTweaks(cfg)
+        installSiteRulesDarkFilter(cfg)
         installLinkHints(cfg)
         installRemoteFrames(cfg)
         // Without this the user agent has no "Version/… Safari/…" part and sites like Gmail call the
@@ -1587,6 +1589,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         if config.bool("tab-discard-keep-history") { t.scroll.restore(in: webView) }
         else { t.scroll = .init() }
         if t === activeTab { sidebar.updateAddress() }
+        applyReaderDefaultIfNeeded(t)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(webView, error) }
@@ -1649,11 +1652,21 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                 preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        let decisionHandler: (WKNavigationActionPolicy) -> Void = { decisionHandler($0, preferences) }
+        if navigationAction.targetFrame?.isMainFrame == true, let u = navigationAction.request.url, isBlockedByFocusHours(u) {
+            decisionHandler(.cancel)
+            showNotice("\(u.host ?? "This site") is blocked right now (focus hours).")
+            return
+        }
         if navigationAction.targetFrame?.isMainFrame == true, remoteBlocksNavigation(webView, to: navigationAction.request.url) {
             decisionHandler(.cancel); return
         }
         if navigationAction.shouldPerformDownload { decisionHandler(.download); return }
+        if navigationAction.targetFrame?.isMainFrame == true, siteRule(for: navigationAction.request.url)?.nojs == true {
+            preferences.allowsContentJavaScript = false
+        }
         // Tracking parameters (utm_*, fbclid, ...) come off before the page loads. A site that
         // redirects straight back to the tracked URL is let through, so this can never loop.
         if navigationAction.targetFrame?.isMainFrame == true, config.bool("clean-links"), navigationAction.request.httpMethod == "GET",
