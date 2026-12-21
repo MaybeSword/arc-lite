@@ -181,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         ])
         NSApp.windowsMenu = main.items.last?.submenu
         sub("Help", [
+            { let i = item("Keyboard Shortcuts…", #selector(showShortcuts), "/"); i.target = self; return i }(),
             { let i = item("Open Config File", #selector(AppDelegate.openConfig)); i.target = self; return i }(),
             { let i = item("Show Log", #selector(showLog)); i.target = self; return i }(),
         ])
@@ -228,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @MainActor @objc private func importPasswords() { browser?.managePasswords(importCSV: true) }
     @objc private func searchHistory() { browser?.commandBar.show(newTab: true, text: "history: ", selectAll: false) }
     @objc private func searchArchive() { browser?.commandBar.show(newTab: true, text: "archive: ", selectAll: false) }
+    @MainActor @objc private func showShortcuts() { ShortcutPanel.shared.showShortcuts() }
     @objc private func showLog() { NSWorkspace.shared.open(Log.url) }
     @objc private func openConfig() { ConfigManager.shared.openInEditor() }
     @objc private func openSettings() { browser?.showSettings() }
