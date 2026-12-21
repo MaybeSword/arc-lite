@@ -137,6 +137,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `tab-discard-on-memory-pressure` | bool | `true` | When macOS reports memory pressure, unload least recently used background tabs. |
 | `tab-memory-pressure-keep` | integer 0...100 | `2` | Background tabs kept loaded on a memory pressure warning (most recently used). Critical pressure keeps none. |
 | `tab-discard-keep-history` | bool | `true` | Discarded tabs remember back/forward history and scroll position and restore them when reloaded. |
+| `memory-budget` | size (e.g. 2GB, 512MB) or 0 | `0` | When ArcLite's total memory goes over this, least recently used background tabs are unloaded until it's back under budget. 0 = off. |
 
 ### History
 

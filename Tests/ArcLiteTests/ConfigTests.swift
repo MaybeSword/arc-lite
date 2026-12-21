@@ -98,6 +98,20 @@ final class ConfigTests: XCTestCase {
         XCTAssertNil(ConfigValue.rgba("red"))
     }
 
+    func testBytes() {
+        XCTAssertEqual(ConfigValue.bytes("0"), 0)
+        XCTAssertEqual(ConfigValue.bytes("512MB"), 512_000_000)
+        XCTAssertEqual(ConfigValue.bytes("2 GB"), 2_000_000_000)
+        XCTAssertEqual(ConfigValue.bytes("1.5TB"), 1_500_000_000_000)
+        XCTAssertEqual(ConfigValue.bytes("1024"), 1024)
+        XCTAssertNil(ConfigValue.bytes("-1GB"))
+        XCTAssertNil(ConfigValue.bytes("inf"))
+        XCTAssertNil(ConfigValue.bytes("nanMB"))
+        XCTAssertNil(ConfigValue.bytes("99999999TB"))
+        XCTAssertNil(ConfigValue.bytes("1e19GB"))
+        XCTAssertNil(ConfigValue.bytes("18446744073709551616"))
+    }
+
     func testEveryDefaultIsValid() {
         for def in Schema.options {
             for v in def.defaults { XCTAssertNil(def.kind.validate(v), "\(def.key) default \(v)") }

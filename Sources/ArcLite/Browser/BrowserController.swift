@@ -926,7 +926,37 @@ final class BrowserController: NSObject, NSWindowDelegate {
             case .none: break
             }
         }
+        if enforceMemoryBudget() { changed = true }
         if changed { rebuildSidebars(); scheduleSave() }
+    }
+
+    /// Unloads least recently used background tabs until total memory (app + unique WebContent processes)
+    /// is back under the configured budget. Takes a fresh snapshot so tabs just archived/discarded aren't
+    /// counted or selected again.
+    private func enforceMemoryBudget() -> Bool {
+        let policy = TabLifecycle.Policy(config: config)
+        guard policy.memoryBudget > 0 else { return false }
+        let snap = lifecycleSnapshot()
+        var footprints: [pid_t: UInt64] = [:]
+        var totalBytes = MemoryStats.appFootprint
+        let infos: [TabLifecycle.TabInfo] = snap.map { info, t, _ in
+            var copy = info
+            if let w = t.webView, let pid = MemoryStats.webProcessID(of: w) {
+                if let cached = footprints[pid] {
+                    copy.bytes = cached
+                } else if let bytes = MemoryStats.footprint(of: pid) {
+                    footprints[pid] = bytes
+                    totalBytes += bytes
+                    copy.bytes = bytes
+                }
+            }
+            return copy
+        }
+        let victims = Set(TabLifecycle.budgetVictims(infos, totalBytes: totalBytes, policy: policy))
+        guard !victims.isEmpty else { return false }
+        for (info, t, _) in snap where victims.contains(info.id) { unload(t) }
+        Log.write("memory budget: unloaded \(victims.count) tab(s)")
+        return true
     }
 
     private func relieveMemoryPressure(_ level: TabLifecycle.Pressure) {

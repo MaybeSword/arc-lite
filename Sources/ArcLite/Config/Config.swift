@@ -32,6 +32,21 @@ enum ConfigValue {
         return any && num.isEmpty && total.isFinite ? total : nil
     }
 
+    /// Bytes. "512MB", "2GB", "1.5TB", "0". Plain numbers are bytes.
+    static func bytes(_ v: String) -> UInt64? {
+        let s = v.lowercased().replacingOccurrences(of: " ", with: "")
+        if s == "0" { return 0 }
+        let units: [(String, Double)] = [("tb", 1e12), ("gb", 1e9), ("mb", 1e6), ("kb", 1e3), ("b", 1)]
+        let parsed: Double?
+        if let (suffix, scale) = units.first(where: { s.hasSuffix($0.0) }) {
+            parsed = Double(s.dropLast(suffix.count)).map { $0 * scale }
+        } else {
+            parsed = Double(s)
+        }
+        guard let n = parsed, n.isFinite, n >= 0, n < 0x1p64 else { return nil }
+        return UInt64(n)
+    }
+
     static func rgba(_ v: String) -> (CGFloat, CGFloat, CGFloat, CGFloat)? {
         var h = v.trimmingCharacters(in: .whitespaces)
         guard h.hasPrefix("#") else { return nil }
@@ -321,6 +336,7 @@ struct Config: Equatable {
     func double(_ key: String) -> Double { Double(string(key)) ?? 0 }
     func cgFloat(_ key: String) -> CGFloat { CGFloat(double(key)) }
     func duration(_ key: String) -> TimeInterval { ConfigValue.duration(string(key)) ?? 0 }
+    func bytes(_ key: String) -> UInt64 { ConfigValue.bytes(string(key)) ?? 0 }
     func color(_ key: String) -> NSColor? { ConfigValue.color(string(key)) }
     func path(_ key: String) -> URL? {
         let s = string(key)

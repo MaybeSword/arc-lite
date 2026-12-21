@@ -5,6 +5,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- Memory budget (`memory-budget`, e.g. `2GB`, `0` = off): when total memory goes over it, least recently used non-pinned background tabs are unloaded until it's back under budget.
 - Clear Today (⌘K or Tabs ▸ Clear Today) archives Today tabs in the current Space.
 - Full-Page Screenshot saves a PNG to Downloads. Hold ⌥ to copy it instead.
 - **Open anyway** in the blocked pop-up notice opens the link in a new tab.
