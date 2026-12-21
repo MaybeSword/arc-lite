@@ -2,10 +2,7 @@ import AppKit
 
 /// Command bar additions: calculator, unit and time-zone conversion, and Run Shortcut.
 extension CommandBar {
-    /// Rows when the query is "Run Shortcut <name>"; nil for every other query.
-    func shortcutItems(_ q: String, limit: Int) -> [Item]? {
-        guard let name = ShortcutRunner.query(from: q) else { return nil }
-        let names = ShortcutRunner.list()
+    func shortcutItems(_ name: String, names: [String], limit: Int) -> [Item] {
         let found = ShortcutRunner.matches(names, query: name)
         var out: [Item] = []
         if !found.isEmpty {
@@ -34,7 +31,9 @@ extension CommandBar {
     func smartItems(_ q: String) -> [Item] {
         let text = q.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return [] }
-        if text.contains(where: { $0.isNumber }), !Calculator.isPlainNumber(text), let calc = Calculator.result(for: text) {
+        let expression = text.hasPrefix("=") ? String(text.dropFirst()) : text
+        if text.contains(where: { $0.isNumber }), (text.hasPrefix("=") || !Calculator.isPlainNumber(text)),
+           let calc = Calculator.result(for: expression) {
             return [Item(title: "= \(calc)", subtitle: "Calculator · Enter copies", icon: "plus") { [weak browser] in
                 Self.copyToPasteboard(calc, notice: "Copied \(calc)", browser: browser)
             }]

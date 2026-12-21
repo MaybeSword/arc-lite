@@ -100,6 +100,17 @@ enum Calculator {
             return true
         }
 
+        mutating func matchMultiplyX() -> Bool {
+            skipSpaces()
+            guard i < chars.count, chars[i] == "x" || chars[i] == "X" else { return false }
+            // Don't treat a hex prefix like "0x10" as "0 * 10".
+            if i > 0, chars[i - 1] == "0", i == 1 || (!chars[i - 2].isNumber && chars[i - 2] != ".") {
+                return false
+            }
+            i += 1
+            return true
+        }
+
         mutating func parseExpression() -> Double? {
             guard var v = parseTerm() else { return nil }
             while true {
@@ -120,7 +131,7 @@ enum Calculator {
             guard var v = parseUnary() else { return nil }
             while true {
                 skipSpaces()
-                if match("*") {
+                if match("*") || matchMultiplyX() {
                     guard let r = parseUnary() else { return nil }
                     v *= r
                 } else if match("/") {

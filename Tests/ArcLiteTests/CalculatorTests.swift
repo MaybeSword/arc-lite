@@ -5,6 +5,12 @@ final class CalculatorTests: XCTestCase {
     private func value(_ s: String) -> Double? { Calculator.evaluate(s) }
 
     func testArithmeticAndPrecedence() {
+        XCTAssertEqual(value("2x3"), 6)
+        XCTAssertEqual(value("2X3"), 6)
+        XCTAssertEqual(value("2 x 3"), 6)
+        XCTAssertEqual(value("10x2"), 20)
+        XCTAssertEqual(value("2.0x3"), 6)
+        XCTAssertEqual(value("0 x 10"), 0)
         XCTAssertEqual(value("2+3*4"), 14)
         XCTAssertEqual(value("(2+3)*4"), 20)
         XCTAssertEqual(value("10 / 4"), 2.5)
@@ -63,7 +69,7 @@ final class CalculatorTests: XCTestCase {
     }
 
     func testInvalidExpressions() {
-        for s in ["", "   ", "2+", "1/0", "sqrt(-1)", "foo(2)", "2 3", "1.2.3", "(2+3", "10 mod 0", "hello"] {
+        for s in ["", "   ", "2+", "1/0", "sqrt(-1)", "foo(2)", "2 3", "1.2.3", "(2+3", "10 mod 0", "hello", "0x10", "0X10", "0x1234", "1+0x10", "(0x10)"] {
             XCTAssertNil(Calculator.evaluate(s), "should not evaluate: \(s)")
         }
     }
