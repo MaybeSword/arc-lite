@@ -12,12 +12,12 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
     static let handlerName = "arcliteNotify"
     private static let marker = "/*arclite-notifications*/"
     private let views = NSHashTable<WKWebView>.weakObjects()
-    private let controllers = NSHashTable<WKUserContentController>.weakObjects()
+    private let controllers = NSMapTable<WKUserContentController, WKWebsiteDataStore>.weakToWeakObjects()
 
     /// Asks whether the page may notify; the reply is "granted", "denied" or "default".
     var askPermission: ((_ originKey: String, _ host: String, _ webView: WKWebView, _ reply: @escaping (Bool) -> Void) -> Void)?
     /// The saved answer for an origin (nil = never asked).
-    var permission: ((_ originKey: String) -> Bool?)?
+    var permission: ((_ originKey: String, _ view: WKWebView) -> Bool?)?
     /// Brings the tab or Peek showing `webView` forward.
     var focus: ((WKWebView) -> Void)?
 
@@ -42,16 +42,22 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
 
     func install(on cfg: WKWebViewConfiguration, permissions: SitePermissions) {
         let ucc = cfg.userContentController
-        controllers.add(ucc)
+        controllers.setObject(cfg.websiteDataStore, forKey: ucc)
         replaceScript(on: ucc, permissions: permissions)
         ucc.removeScriptMessageHandler(forName: Self.handlerName, contentWorld: .page)
         ucc.addScriptMessageHandler(WeakReplyHandler(self), contentWorld: .page, name: Self.handlerName)
     }
 
     /// Replace only our script so future navigations and existing documents agree.
-    func updatePermissions(_ permissions: SitePermissions) {
-        for controller in controllers.allObjects { replaceScript(on: controller, permissions: permissions) }
-        for view in views.allObjects {
+    func updatePermissions(_ permissions: SitePermissions, privateStore: WKWebsiteDataStore? = nil) {
+        func matches(_ store: WKWebsiteDataStore) -> Bool {
+            privateStore.map { $0 === store } ?? store.isPersistent
+        }
+        for case let controller as WKUserContentController in controllers.keyEnumerator() {
+            guard let store = controllers.object(forKey: controller), matches(store) else { continue }
+            replaceScript(on: controller, permissions: permissions)
+        }
+        for view in views.allObjects where matches(view.configuration.websiteDataStore) {
             guard let key = view.url.flatMap(SitePermissions.origin(of:)) else { continue }
             let state = permissions.decision(for: key, [.notifications]).map { $0 ? "granted" : "denied" } ?? "default"
             view.refreshNotificationPermission(origin: key, state: state)
@@ -167,7 +173,7 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
                 replyHandler(allowed ? "granted" : "denied", nil)
             }
         case "show":
-            guard permission?(key) == true, let center, let id = body["id"] as? String else { replyHandler(false, nil); return }
+            guard permission?(key, wv) == true, let center, let id = body["id"] as? String else { replyHandler(false, nil); return }
             center.delegate = self
             let content = UNMutableNotificationContent()
             content.title = String((body["title"] as? String ?? "").prefix(200))
@@ -215,7 +221,7 @@ final class WebNotifications: NSObject, WKScriptMessageHandlerWithReply, UNUserN
             defer { completionHandler() }
             guard let self, let entry = self.shown.removeValue(forKey: identifier),
                   let wv = entry.webView, wv.url.flatMap(SitePermissions.origin(of:)) == entry.origin,
-                  self.permission?(entry.origin) == true else { return }
+                  self.permission?(entry.origin, wv) == true else { return }
             let id = entry.pageID
             NSApp.activate(ignoringOtherApps: true)
             self.focus?(wv)

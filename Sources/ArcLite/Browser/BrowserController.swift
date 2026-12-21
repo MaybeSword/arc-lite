@@ -59,6 +59,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                               maxMB: ConfigManager.shared.config.int("page-index-max-mb"))
     /// In-flight saved-copy loads, so didFinish/loadFailed skip history, re-indexing and retry loops.
     private var savedCopyNavigations: [ObjectIdentifier: WKNavigation] = [:]
+    private let privateDownloadOrigins = NSHashTable<WKDownload>.weakObjects()
     private let contentBlocker = ContentBlocker(directory: SavedState.directory)
     let locationAccess = LocationAccess()
     /// Site permissions, per-host zoom, find and web notifications (PageTools.swift).
@@ -526,7 +527,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     @discardableResult
     func openTab(url: URL?, in space: Space? = nil, webView: WKWebView? = nil, select sel: Bool = true) -> Tab {
-        let sp = space ?? siteRuleSpace(for: url) ?? activeSpace
+        let sp = space ?? (activeSpace.isPrivate ? nil : siteRuleSpace(for: url)) ?? activeSpace
         if sel && commandBar.isOpen { commandBar.hide() }
         let tab = Tab(url: url)
         applySiteRuleDefaults(to: tab, url: url)
@@ -942,7 +943,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 guard let self, let slept = self.sleptAt else { return }
                 self.sleptAt = nil
                 let woke = Date()
-                for t in self.spaces.flatMap(\.allTabs) {
+                for t in self.allSpaces.flatMap(\.allTabs) {
                     t.lastActive = TabLifecycle.excludingSleep(t.lastActive, sleptAt: slept, wokeAt: woke)
                     t.loadedAt = t.loadedAt.map { TabLifecycle.excludingSleep($0, sleptAt: slept, wokeAt: woke) }
                 }
@@ -972,7 +973,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 
     /// Every tab in every Space with what the lifecycle needs to know about it.
     private func lifecycleSnapshot() -> [(TabLifecycle.TabInfo, Tab, Space)] {
-        spaces.flatMap { s in
+        allSpaces.flatMap { s in
             s.allTabs.map { t in
                 let w = t.webView
                 let capturing = w.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false
@@ -1553,6 +1554,8 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         // WebKit's configuration so window.opener and postMessage (OAuth/SSO popups) keep working.
         // An agent's page can't escape the blocklist by opening a new tab or popup.
         if remoteBlocksNavigation(webView, to: navigationAction.request.url) { return nil }
+        var source = tab(for: webView)
+        let parentSpace = source?.1 ?? popupWindows[ObjectIdentifier(webView)]?.space ?? peekSpaces[ObjectIdentifier(webView)] ?? activeSpace
         if config.bool("block-popup-ads"), !config.all("content-blocker-allow").contains(where: { NavigationPolicy.hostMatches(webView.url?.host, $0) }),
            NavigationPolicy.isAdPopup(linkClick: navigationAction.navigationType == .linkActivated,
                                       sized: windowFeatures.width != nil || windowFeatures.height != nil,
@@ -1564,14 +1567,15 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             }
             let url = navigationAction.request.url
             current.showNotice("Blocked a pop-up to \(url?.host ?? "another site")", onOpen: url.map { url in
-                { [weak self] in self?.openTab(url: url) }
+                { [weak self, weak parentSpace] in
+                    guard let self, let parentSpace, self.allSpaces.contains(where: { $0 === parentSpace }) else { return }
+                    self.openTab(url: url, in: parentSpace)
+                }
             })
             return nil
         }
         let w = WKWebView(frame: current.content.bounds, configuration: configuration)
         remoteInheritDriving(from: webView, to: w)
-        var source = tab(for: webView)
-        let parentSpace = source?.1 ?? popupWindows[ObjectIdentifier(webView)]?.space ?? peekSpaces[ObjectIdentifier(webView)] ?? activeSpace
         if config.bool("popup-windows"), windowFeatures.width != nil || windowFeatures.height != nil {
             let size = NavigationPolicy.popupSize(width: windowFeatures.width?.doubleValue,
                 height: windowFeatures.height?.doubleValue, screen: webView.window?.screen?.visibleFrame.size)
@@ -1830,10 +1834,12 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         download.delegate = self
+        if !webView.configuration.websiteDataStore.isPersistent { privateDownloadOrigins.add(download) }
         closeIfDownloadOnly(webView)
     }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
+        if !webView.configuration.websiteDataStore.isPersistent { privateDownloadOrigins.add(download) }
         closeIfDownloadOnly(webView)
     }
 
@@ -1852,7 +1858,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             reserved.contains($0.path) || FileManager.default.fileExists(atPath: $0.path)
         }
         showNotice("Downloading \(dest.lastPathComponent)…")
-        downloads.start(download, file: dest)
+        downloads.start(download, file: dest, isPrivate: privateDownloadOrigins.contains(download))
         completionHandler(dest)
     }
 

@@ -170,7 +170,7 @@ extension BrowserController {
     /// Sends the current on/off state to every open page, without a reload.
     func pushLinkHints() {
         let enabled = config.bool("link-hints-enabled")
-        let views = spaces.flatMap(\.allTabs).compactMap(\.webView)
+        let views = allSpaces.flatMap(\.allTabs).compactMap(\.webView)
             + windows.compactMap { $0.peek?.webView }
             + popupWindows.values.compactMap { $0.window.contentView as? WKWebView }
         for w in views {

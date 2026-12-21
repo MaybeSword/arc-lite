@@ -16,4 +16,10 @@ enum PrivateBrowsing {
     static func archivesClosedTab(isPrivate: Bool) -> Bool { !isPrivate }
     /// Closed private windows are not kept for Reopen Closed Window.
     static func remembersClosedWindow(isPrivate: Bool) -> Bool { !isPrivate }
+    /// Per-host zoom levels are not written to zoom.json for Private windows.
+    static func savesZoom(isPrivate: Bool) -> Bool { !isPrivate }
+    /// Site permission answers are not written to site-permissions.json for Private windows.
+    static func savesPermissions(isPrivate: Bool) -> Bool { !isPrivate }
+    /// Finished downloads are not written to downloads.json for Private windows.
+    static func savesDownloads(isPrivate: Bool) -> Bool { !isPrivate }
 }
