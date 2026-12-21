@@ -5,6 +5,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
+- **Open anyway** in the blocked pop-up notice opens the link in a new tab.
 - Little Arc: links from other apps open in a small window of their own; ⌘O or **Open in ArcLite** keeps one as a tab (`external-links`).
 - Split view: two tabs side by side (⌥⌘\, View ▸ Split View, or Open in Split View on a tab). Moving between the two keeps the split; any other tab ends it.
 - Mute a tab (⇧⌘M, or the speaker that appears on tabs playing sound).

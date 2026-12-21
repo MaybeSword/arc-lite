@@ -1411,7 +1411,11 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
                                       openerHost: webView.url?.host, frameHost: navigationAction.sourceFrame.securityOrigin.host,
                                       targetHost: navigationAction.request.url?.host) {
             Log.write("blocked pop-up from \(webView.url?.host ?? "?") to \(navigationAction.request.url?.host ?? "?")")
-            showNotice("Blocked a pop-up to \(navigationAction.request.url?.host ?? "another site")")
+            if let url = navigationAction.request.url {
+                current.showNotice("Blocked a pop-up to \(url.host ?? "another site")") { [weak self] in
+                    self?.openTab(url: url)
+                }
+            }
             return nil
         }
         let w = WKWebView(frame: current.content.bounds, configuration: configuration)
