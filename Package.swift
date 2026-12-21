@@ -20,6 +20,7 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("WebKit"),
                 .linkedFramework("QuickLookThumbnailing"),
+                .linkedFramework("MediaPlayer"),
             ]
         ),
         // Synthetic wallpapers shared by both test targets.

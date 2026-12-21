@@ -125,6 +125,9 @@ enum Schema {
         OptionDef(key: "notice-duration", kind: .duration, defaults: ["6s"],
                   description: "How long the small notice at the bottom of the window stays.",
                   category: "General"),
+        OptionDef(key: "mini-player", kind: .bool, defaults: ["true"],
+                  description: "Show a mini-player in the sidebar when a tab plays audio in the background (title, play/pause, close), and let the system media keys control it.",
+                  category: "General"),
 
         // Theme
         OptionDef(key: "theme", kind: .string, defaults: ["wallpaper"],

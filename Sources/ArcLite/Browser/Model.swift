@@ -71,6 +71,10 @@ final class Tab {
     var loadedAt: Date?
     /// Frame ids currently playing audible media (see MediaTracker).
     var playingFrames: Set<String> = []
+    /// Every frame that reported playing since the web view loaded, so play/pause can reach it.
+    var mediaFrames: [String: WKFrameInfo] = [:]
+    /// When the tab last started playing audible media (see MiniPlayer).
+    var playingSince: Date?
     /// Frame ids reporting typed input not yet sent (see MediaTracker).
     var dirtyFrames: Set<String> = []
     /// WKWebView.interactionState saved at discard (back/forward list, scroll position) and the URL it

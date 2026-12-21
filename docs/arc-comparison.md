@@ -63,7 +63,7 @@ ArcLite is not affiliated with The Browser Company. This comparison is based on 
 | Boosts | 🟡 | Per-site CSS files. No visual editor or element zapper |
 | Ad blocking | ✅ | Built in: EasyList and EasyPrivacy |
 | Picture in Picture | 🟡 | Uses WebKit's PiP. No automatic PiP |
-| Mini Player | ❌ | |
+| Mini Player | 🟡 | A background tab playing audio shows in the sidebar with play/pause and close; media keys control it |
 | Media Library | ❌ | |
 | Easels, Notes | ❌ | Arc has since dropped Notes |
 | Arc Capture | ❌ | Use macOS screenshots (⌘⇧5) |
