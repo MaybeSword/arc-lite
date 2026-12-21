@@ -57,7 +57,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     let pageTools = PageToolsState(directory: SavedState.directory)
 
     /// Peek web views and the Space whose cookies they use.
-    private var peekSpaces: [ObjectIdentifier: Space] = [:]
+    var peekSpaces: [ObjectIdentifier: Space] = [:]
 
     var activeSpace: Space { current.activeSpace }
     var activeTab: Tab? { current.activeTab }

@@ -10,11 +10,17 @@ enum LinkHints {
     /// Runs in its own content world on every page. `E` is whether the feature is on; `window
     /// .__arcliteLinkHints.update(e)` flips it later without a reload.
     static let script = #"""
-    (() => {
+    (E => {
     if (window.__arcliteLinkHints) { window.__arcliteLinkHints.update(E); return; }
     const T = window.__arcliteLinkHints = { enabled: E };
     const CHARS = "ASDFGHJKLQWERTYUIOPZXCVBNM";
     let active = false, overlay = null, hints = [], typed = "", keyHandler = null;
+
+    const deepActive = () => {
+        let el = document.activeElement;
+        while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+        return el;
+    };
 
     const isEditable = el => {
         if (!el) return false;
@@ -67,7 +73,7 @@ enum LinkHints {
         exit();
         if (shift) {
             try {
-                const href = new URL(a.getAttribute("href"), location.href).href;
+                const href = new URL(a.getAttribute("href"), document.baseURI).href;
                 window.webkit.messageHandlers.\#(handlerName).postMessage({ href });
             } catch (err) {}
             return;
@@ -86,7 +92,7 @@ enum LinkHints {
 
     const show = () => {
         const links = visibleLinks();
-        if (!links.length) return;
+        if (!links.length) return false;
         active = true; typed = "";
         overlay = document.createElement("div");
         overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none;";
@@ -104,6 +110,7 @@ enum LinkHints {
         document.documentElement.appendChild(overlay);
         keyHandler = e => {
             if (e.key === "Escape") { stopKey(e); exit(); return; }
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
             stopKey(e);
             const key = e.key.length === 1 ? e.key.toUpperCase() : "";
             if (!key) return;
@@ -117,34 +124,40 @@ enum LinkHints {
         };
         addEventListener("keydown", keyHandler, true);
         render();
+        return true;
     };
 
     const trigger = e => {
         if (!T.enabled || active) return;
         if (e.key !== "f" || e.metaKey || e.ctrlKey || e.altKey) return;
-        if (isEditable(document.activeElement)) return;
-        stopKey(e);
-        show();
+        if (isEditable(deepActive())) return;
+        if (show()) stopKey(e);
     };
     addEventListener("keydown", trigger, true);
 
     T.update = e => { T.enabled = e; if (!e) exit(); };
-    })();
+    })
     """#
 
     /// Adds the script to a new page's configuration and wires the background-tab handler.
     static func install(on cfg: WKWebViewConfiguration, enabled: Bool, handler: WKScriptMessageHandler) {
-        let source = "const E = \(enabled);\n" + script
+        let source = script + "(\(enabled));"
         cfg.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
                                                               forMainFrameOnly: true, in: .defaultClient))
         cfg.userContentController.removeScriptMessageHandler(forName: handlerName, contentWorld: .defaultClient)
         cfg.userContentController.add(WeakScriptHandler(handler), contentWorld: .defaultClient, name: handlerName)
     }
 
-    /// Parses a background-tab request into its URL.
-    static func parse(_ body: Any) -> URL? {
-        guard let d = body as? [String: Any], let href = d["href"] as? String else { return nil }
-        return URL(string: href)
+    /// Parses a background-tab request into its URL, allowing only http/https (and file from a file page).
+    static func parse(_ body: Any, from sourceURL: URL? = nil) -> URL? {
+        guard let d = body as? [String: Any], let href = d["href"] as? String,
+              let url = URL(string: href), let scheme = url.scheme?.lowercased() else { return nil }
+        if scheme == "http" || scheme == "https" {
+            guard let host = url.host, !host.isEmpty else { return nil }
+            return url
+        }
+        if scheme == "file", sourceURL?.isFileURL == true { return url }
+        return nil
     }
 }
 
@@ -157,17 +170,22 @@ extension BrowserController {
     /// Sends the current on/off state to every open page, without a reload.
     func pushLinkHints() {
         let enabled = config.bool("link-hints-enabled")
-        for s in spaces { for t in s.allTabs {
-            t.webView?.evaluateJavaScript("window.__arcliteLinkHints && window.__arcliteLinkHints.update(\(enabled))",
-                                          in: nil, in: .defaultClient)
-        } }
+        let views = spaces.flatMap(\.allTabs).compactMap(\.webView)
+            + windows.compactMap { $0.peek?.webView }
+            + popupWindows.values.compactMap { $0.window.contentView as? WKWebView }
+        for w in views {
+            w.evaluateJavaScript("window.__arcliteLinkHints && window.__arcliteLinkHints.update(\(enabled))",
+                                 in: nil, in: .defaultClient)
+        }
     }
 
     /// A link hint chosen with Shift: open it in a background tab in the page's own Space.
     func handleLinkHintsMessage(_ m: WKScriptMessage) -> Bool {
         guard m.name == LinkHints.handlerName else { return false }
-        guard let w = m.webView, let url = LinkHints.parse(m.body) else { return true }
-        let space = tab(for: w)?.1 ?? popupWindows[ObjectIdentifier(w)]?.space
+        guard m.frameInfo.isMainFrame, let w = m.webView,
+              let url = LinkHints.parse(m.body, from: w.url) else { return true }
+        if remoteBlocksNavigation(w, to: url) { return true }
+        let space = tab(for: w)?.1 ?? popupWindows[ObjectIdentifier(w)]?.space ?? peekSpaces[ObjectIdentifier(w)]
         openTab(url: url, in: space, select: false)
         return true
     }

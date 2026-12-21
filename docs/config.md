@@ -196,6 +196,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen o
 | `zoom-min` | number 0.1...1 | `0.3` | Smallest page zoom zoom-out goes to. |
 | `zoom-max` | number 1...10 | `3` | Largest page zoom zoom-in goes to. |
 | `user-agent` | string | *(unset)* | Custom user agent. Empty = Safari's. Applies to new tabs. |
+| `link-hints-enabled` | bool | `true` | Press F on a page (not while typing in a field) to label every link with letters; type a label to click it, hold Shift to open it in a background tab. Escape cancels. |
 | `remote-control` | bool | `false` | Let scripts and coding agents (Claude Code, Codex, through ArcLite --mcp) drive ArcLite: open pages, read them, click, type and take screenshots. Listens on 127.0.0.1 only and needs the token in remote-control.json next to this file. Anything with that token can act as you on sites you're signed in to. |
 | `remote-control-port` | integer 1024...65535 | `9555` | Local port for remote-control. |
 | `remote-control-space` | string | *(unset)* | A Space agents may use (repeat the line for more). None listed = every Space. *Repeatable.* |
