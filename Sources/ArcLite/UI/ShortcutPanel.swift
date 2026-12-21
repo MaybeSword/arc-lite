@@ -94,6 +94,7 @@ private struct ShortcutView: View {
                 }
             }
         }
+        .frame(minWidth: 340, minHeight: 260)
         .onAppear { searching = true }
     }
 }
