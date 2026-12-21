@@ -131,7 +131,7 @@ final class GlassSurface: NSView {
             g.cornerRadius = radius
             g.tintColor = tint
             g.style = .regular
-            if #available(macOS 27, *) { g.effectIsInteractive = interactive }
+            if #available(macOS 27, *), g.responds(to: NSSelectorFromString("setEffectIsInteractive:")) { g.setValue(interactive, forKey: "effectIsInteractive") }
             return
         }
         guard let v = backing else { return }
