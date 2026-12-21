@@ -183,6 +183,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         archive.keep = c.duration("archive-keep")
         archive.prune()
         if changed.contains(where: { ["youtube-", "instagram-", "tiktok-"].contains(where: $0.hasPrefix) }) { pushSiteTweaks() }
+        if changed.contains("link-hints-enabled") { pushLinkHints() }
         if changed.contains("remote-control") || changed.contains("remote-control-port") {
             MainActor.assumeIsolated {
                 RemoteControl.shared.browser = self
@@ -746,6 +747,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         }
         configurePageTools(cfg)
         installSiteTweaks(cfg)
+        installLinkHints(cfg)
         installRemoteFrames(cfg)
         // Without this the user agent has no "Version/… Safari/…" part and sites like Gmail call the
         // browser unsupported. ArcLite runs the system's WebKit, the same engine as the installed Safari.
@@ -1401,6 +1403,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 extension BrowserController: WKScriptMessageHandler {
     /// Media playing reports from MediaTracker's user script.
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        if handleLinkHintsMessage(m) { return }
         guard let w = m.webView, let (t, _) = tab(for: w) else { return }
         if m.name == TabLifecycle.Scroll.handler, m.frameInfo.isMainFrame { t.scroll.report(m.body) }
         guard m.name == MediaTracker.handlerName else { return }
