@@ -6,6 +6,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 
 ### Added
 - The command bar keeps Open or Search first for dates, phone numbers and ambiguous arithmetic. Run Shortcut loads names in the background.
+- Focus hours now cover open tabs, restored and frozen tabs, and in-page navigation.
 - Keyboard Shortcuts (⌘/ or Help ▸ Keyboard Shortcuts) lists active config bindings by category. Type to search by action or key.
 - Page Watch: **Watch This Page** in the command bar checks a CSS selector (or the whole page text) every few minutes in the background and posts a macOS notification when it changes. Watches are saved between launches (`page-watch-interval`).
 - Battery-aware freezing (`battery-freeze-after`, off by default): while running on battery power, background tabs freeze after the given idle time instead of `tab-freeze-timeout`, pausing media and animations sooner to save energy.

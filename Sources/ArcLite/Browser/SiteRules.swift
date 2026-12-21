@@ -124,3 +124,13 @@ enum SiteRules {
         """
     }
 }
+
+extension SiteRules {
+    /// A discarded tab has only its saved address. WebKit also reports about:blank
+    /// while displaying the local focus notice, which keeps that address intact.
+    static func shouldBlockTab(liveURL: URL?, savedURL: URL?, rules: [Rule], hour: Int) -> Bool {
+        let url = liveURL?.absoluteString == "about:blank" ? savedURL : liveURL ?? savedURL
+        guard let host = url?.host, let match = rule(for: host, in: rules) else { return false }
+        return isBlocked(match, atHour: hour)
+    }
+}

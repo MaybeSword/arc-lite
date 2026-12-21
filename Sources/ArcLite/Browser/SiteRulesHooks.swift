@@ -57,7 +57,52 @@ extension BrowserController {
 
     /// Whether a main-frame navigation to `url` should be blocked right now for focus hours.
     func isBlockedByFocusHours(_ url: URL) -> Bool {
-        guard let rule = siteRule(for: url) else { return false }
-        return SiteRules.isBlocked(rule, atHour: currentLocalHour())
+        SiteRules.shouldBlockTab(liveURL: url, savedURL: nil, rules: siteRules, hour: currentLocalHour())
+    }
+}
+
+extension BrowserController {
+    func enforceFocusHoursForLoadedTabs() {
+        let rules = siteRules
+        let hour = currentLocalHour()
+        for space in allSpaces {
+            for tab in space.allTabs where tab.webView != nil {
+                enforceFocusHours(tab, rules: rules, hour: hour)
+            }
+        }
+    }
+
+    // Leave the KVO callback before starting another navigation.
+    func checkFocusAfterURLChange(_ tab: Tab, view: WKWebView) {
+        DispatchQueue.main.async { [weak self, weak tab, weak view] in
+            guard let tab, let view, tab.webView === view else { return }
+            self?.enforceFocusHours(tab)
+        }
+    }
+
+    @discardableResult
+    func enforceFocusHours(_ tab: Tab, rules: [SiteRules.Rule]? = nil, hour: Int? = nil) -> Bool {
+        guard let view = tab.webView else { return false }
+        guard SiteRules.shouldBlockTab(liveURL: view.url, savedURL: tab.url,
+                                       rules: rules ?? siteRules, hour: hour ?? currentLocalHour()) else {
+            if tab.showingFocusBlock, let url = tab.url {
+                tab.showingFocusBlock = false
+                if tab.frozen, windows.contains(where: { $0.activeTab === tab }) { thaw(tab) }
+                view.open(url)
+            }
+            return false
+        }
+        if !tab.showingFocusBlock {
+            tab.showingFocusBlock = true
+            tab.savedInteraction = nil
+            view.stopLoading()
+            view.pauseAllMediaPlayback()
+            view.loadHTMLString("""
+                <!doctype html><meta charset="utf-8"><title>Focus hours</title>
+                <style>body{color-scheme:light dark;font:18px system-ui;text-align:center;margin:25vh auto}</style>
+                <h1>Focus hours</h1>This site is blocked right now.
+                """, baseURL: nil)
+        }
+        return true
     }
 }
