@@ -68,6 +68,8 @@ final class PageIndex {
             """) {
             sqlite3_close_v2(handle)
             db = nil
+        } else if _maxMB > 0, let db {
+            _ = pruneLocked(db, maxBytes: _maxMB * 1024 * 1024)
         }
     }
 
@@ -90,9 +92,8 @@ final class PageIndex {
         var ok = delete(url: url, db: db)
         if ok { ok = insert(url: url, title: title, text: text, html: html, at: date, bytes: bytes, db: db) }
         if ok { ok = pruneLocked(db, maxBytes: maxBytes) }
-        if ok {
-            ok = exec("COMMIT")
-        } else {
+        if ok { ok = exec("COMMIT") }
+        if !ok {
             _ = exec("ROLLBACK")
         }
         return ok
@@ -152,7 +153,7 @@ final class PageIndex {
     @discardableResult
     func clear() -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard let db else { return true }
+        guard let db else { return false }
         guard exec("DELETE FROM pages") else { return false }
         _ = exec("INSERT INTO pages(pages) VALUES('optimize')")
         _ = exec("VACUUM")
@@ -204,9 +205,12 @@ final class PageIndex {
         if (e.tagName === "IMG" && !e.getAttribute("src")) e.remove();
       });
       const h = body.querySelector("h1"); if (h && h.innerText.trim() === title) h.remove();
+      const html = body.innerHTML;
+      // Detached innerText is textContent, so adjacent blocks need explicit separators.
+      body.querySelectorAll("p, div, section, li, br, h1, h2, h3, h4, h5, h6, td").forEach(e => e.after("\n"));
       const text = (body.innerText || body.textContent || "").trim();
       if (!text) return "null";
-      return JSON.stringify({ title: title, text: text, html: body.innerHTML });
+      return JSON.stringify({ title: title, text: text, html: html });
     })()
     """#
 
@@ -295,11 +299,15 @@ extension BrowserController {
     /// Extracts the page's reader-mode text and HTML on load and adds it to the on-device index.
     /// Private windows, non-web pages and an off index are skipped.
     func indexPageIfNeeded(_ webView: WKWebView, isPrivate: Bool) {
-        guard PrivateBrowsing.indexesPages(isPrivate: isPrivate), pageIndex.maxMB > 0,
+        guard config.bool("history"), config.int("history-max-entries") > 0,
+              PrivateBrowsing.indexesPages(isPrivate: isPrivate), pageIndex.maxMB > 0,
               let url = webView.url, let scheme = url.scheme?.lowercased(),
               ["http", "https", "file"].contains(scheme) else { return }
+        let generation = pageIndexGeneration
         webView.evaluateJavaScript(PageIndex.extractScript, in: nil, in: .defaultClient) { [weak self, weak webView] result in
-            guard let self, let webView, webView.url == url,
+            guard let self, self.pageIndexGeneration == generation,
+                  self.config.bool("history"), self.config.int("history-max-entries") > 0,
+                  let webView, webView.url == url,
                   case .success(let raw) = result, let json = raw as? String, json != "null",
                   let data = json.data(using: .utf8),
                   let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],

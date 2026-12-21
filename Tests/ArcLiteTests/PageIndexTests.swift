@@ -130,6 +130,20 @@ final class PageIndexTests: XCTestCase {
         }
     }
 
+    func testSmallerCapOnReopen() throws {
+        try withTempDB { url in
+            let big = String(repeating: "x", count: 600_000)
+            do {
+                let index = PageIndex(file: url, maxMB: 2)
+                XCTAssertTrue(index.index(url: "one", title: "", text: "first", html: big))
+                XCTAssertTrue(index.index(url: "two", title: "", text: "second", html: big))
+            }
+            let reopened = PageIndex(file: url, maxMB: 1)
+            XCTAssertEqual(reopened.count, 1)
+            XCTAssertEqual(reopened.savedCopy(url: "two")?.text, "second")
+        }
+    }
+
     func testPersistsAcrossReopen() throws {
         try withTempDB { url in
             var index: PageIndex? = PageIndex(file: url)

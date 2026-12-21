@@ -293,7 +293,7 @@ enum Schema {
                   description: "Most history and archive rows the command bar mixes in while you type. \"history:\" or \"archive:\" in front of the query lists only those.",
                   category: "History"),
         OptionDef(key: "page-index-max-mb", kind: .int(0...100_000), defaults: ["200"],
-                  description: "Largest the on-device full-text page index may grow, in MB. Reader-mode text and a saved reader copy of every page read are kept in SQLite (FTS5); the oldest pages are dropped to fit. 0 turns the index off. Cleared with Clear History; private windows are never indexed.",
+                  description: "Maximum MB of page content in the on-device full-text index, excluding SQLite overhead. With history enabled and a positive history limit, eligible pages are saved as reader text and HTML. The oldest pages are dropped first. 0 disables the index. Clear History removes saved copies. Private windows are skipped.",
                   category: "History"),
 
         // Privacy

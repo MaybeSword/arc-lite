@@ -5,7 +5,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 ## Unreleased
 
 ### Added
-- On-device page index (`page-index-max-mb`, default 200, `0` = off): reader-mode text and a saved reader copy (text and HTML) of every page read are kept in SQLite FTS5 through the system libsqlite3; private windows are skipped and Clear History clears it.
+- On-device page index (`page-index-max-mb`, default 200, `0` = off): reader-mode text and a saved reader copy (text and HTML) of eligible pages are kept when history recording is enabled in SQLite FTS5 through the system libsqlite3; private windows are skipped and Clear History clears it.
 - Memory budget (`memory-budget`, e.g. `2GB`, `0` = off): when total memory goes over it, least recently used non-pinned background tabs are unloaded until it's back under budget.
 - Clear Today (⌘K or Tabs ▸ Clear Today) archives Today tabs in the current Space.
 - Private window (⇧⌘N, File ▸ New Private Window): a window of its own with a non-persistent `WKWebsiteDataStore`; its pages leave no history, archive entry or saved session behind, and closing it destroys its tabs and store.

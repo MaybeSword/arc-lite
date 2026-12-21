@@ -54,6 +54,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     let history = HistoryStore(file: SavedState.directory.appendingPathComponent("history.json"))
     let archive = ArchiveStore(file: SavedState.directory.appendingPathComponent("archive.json"))
     /// On-device full-text index and saved reader copies of pages read (PageIndex.swift).
+    var pageIndexGeneration = UUID()
     let pageIndex = PageIndex(file: SavedState.directory.appendingPathComponent("page-index.sqlite"),
                               maxMB: ConfigManager.shared.config.int("page-index-max-mb"))
     private let contentBlocker = ContentBlocker(directory: SavedState.directory)
@@ -427,8 +428,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 self?.closedWindows.removeAll()
                 self?.scheduleSave()
                 let cleared = self?.history.clear() == true
-                self?.pageIndex.clear()
-                self?.showNotice(cleared ? "History cleared" : "Could not clear history on disk")
+                self?.pageIndexGeneration = UUID()
+                let indexCleared = self?.pageIndex.clear() == true
+                self?.showNotice(cleared && indexCleared ? "History cleared" : "Could not clear history on disk")
             },
             .init(title: "Clear Archive", subtitle: "\(archive.tabs.count) tab(s)", icon: "trash") { [weak self] in
                 self?.closedTabs.removeAll()
