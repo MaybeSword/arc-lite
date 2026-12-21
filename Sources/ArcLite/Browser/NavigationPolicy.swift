@@ -9,6 +9,24 @@ enum NavigationPolicy {
                       height: min(max(1, limit.height - 40), max(240, height ?? 680)))
     }
 
+    /// A new tab or window a page opens from script on a click, the way ad scripts open pop-up and
+    /// pop-under tabs. Blocked when it comes from an embedded frame of another site (an ad iframe), or
+    /// when a script with no window size opens a page on another site than the one you're on. Real
+    /// link clicks (target=_blank), sized sign-in and payment popups, and same-site tabs still open.
+    static func isAdPopup(linkClick: Bool, sized: Bool, fromMainFrame: Bool,
+                          openerHost: String?, frameHost: String?, targetHost: String?) -> Bool {
+        guard !linkClick, let target = targetHost, !target.isEmpty else { return false }
+        let page = site(openerHost)
+        if !fromMainFrame, let f = frameHost, !f.isEmpty, site(f) != page { return true }
+        return !sized && !page.isEmpty && site(target) != page
+    }
+
+    /// `host` is `domain` or one of its subdomains.
+    static func hostMatches(_ host: String?, _ domain: String) -> Bool {
+        let h = (host ?? "").lowercased(), d = domain.lowercased()
+        return !d.isEmpty && (h == d || h.hasSuffix("." + d))
+    }
+
     /// Schemes the web view loads itself; anything else goes to another app.
     static let internalSchemes: Set<String> = ["http", "https", "file", "about", "data", "blob"]
 

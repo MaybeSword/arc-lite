@@ -33,3 +33,32 @@ final class ContinuityTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
     }
 }
+
+final class PopupBlockingTests: XCTestCase {
+    func popup(link: Bool = false, sized: Bool = false, main: Bool = true, opener: String = "www.stream.example",
+               frame: String? = nil, target: String?) -> Bool {
+        NavigationPolicy.isAdPopup(linkClick: link, sized: sized, fromMainFrame: main,
+                                   openerHost: opener, frameHost: frame ?? opener, targetHost: target)
+    }
+
+    func testScriptOpenedTabToAnotherSiteIsBlocked() {
+        XCTAssertTrue(popup(target: "ads.casino.example"))
+    }
+
+    func testLinksSameSiteAndSignInPopupsOpen() {
+        XCTAssertFalse(popup(link: true, target: "news.other.example"))
+        XCTAssertFalse(popup(target: "player.stream.example"))
+        XCTAssertFalse(popup(sized: true, target: "accounts.google.com"))
+        XCTAssertFalse(popup(target: nil))
+    }
+
+    func testAnythingFromACrossSiteFrameIsBlocked() {
+        XCTAssertTrue(popup(sized: true, main: false, frame: "cdn.adnetwork.example", target: "www.stream.example"))
+        XCTAssertFalse(popup(sized: true, main: false, frame: "embed.stream.example", target: "pay.stream.example"))
+    }
+
+    func testAllowListMatchesSubdomains() {
+        XCTAssertTrue(NavigationPolicy.hostMatches("mail.example.com", "example.com"))
+        XCTAssertFalse(NavigationPolicy.hostMatches("badexample.com", "example.com"))
+    }
+}

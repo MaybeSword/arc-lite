@@ -12,6 +12,7 @@ Notable changes. ArcLite has no fixed release schedule; versions are tagged when
 - Tracking parameters (utm_*, fbclid, gclid, YouTube and Spotify si, ...) are removed from links before they load and from copied URLs (`clean-links`).
 - Copy Link as Markdown (⇧⌥⌘C), Duplicate Tab (⇧⌘D), Close Other Tabs.
 - Cookie banners hidden: EasyList Cookie List added to the default filter lists.
+- Ad pop-ups blocked: clicking a page no longer opens ad tabs (`block-popup-ads`). Fanboy's Annoyance List (newsletter and in-page pop-ups) and uBlock filters added to the default filter lists.
 - Reader mode (⌥⌘R): the article as clean text; Esc closes it.
 - Translate Page (Google Translate, into your system language).
 - Sleeping tabs (unloaded or frozen) fade their icon in the sidebar.

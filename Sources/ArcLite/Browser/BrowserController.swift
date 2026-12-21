@@ -1404,6 +1404,16 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         // WebKit's configuration so window.opener and postMessage (OAuth/SSO popups) keep working.
         // An agent's page can't escape the blocklist by opening a new tab or popup.
         if remoteBlocksNavigation(webView, to: navigationAction.request.url) { return nil }
+        if config.bool("block-popup-ads"), !config.all("content-blocker-allow").contains(where: { NavigationPolicy.hostMatches(webView.url?.host, $0) }),
+           NavigationPolicy.isAdPopup(linkClick: navigationAction.navigationType == .linkActivated,
+                                      sized: windowFeatures.width != nil || windowFeatures.height != nil,
+                                      fromMainFrame: navigationAction.sourceFrame.isMainFrame,
+                                      openerHost: webView.url?.host, frameHost: navigationAction.sourceFrame.securityOrigin.host,
+                                      targetHost: navigationAction.request.url?.host) {
+            Log.write("blocked pop-up from \(webView.url?.host ?? "?") to \(navigationAction.request.url?.host ?? "?")")
+            showNotice("Blocked a pop-up to \(navigationAction.request.url?.host ?? "another site")")
+            return nil
+        }
         let w = WKWebView(frame: current.content.bounds, configuration: configuration)
         remoteInheritDriving(from: webView, to: w)
         var source = tab(for: webView)
