@@ -87,16 +87,26 @@ enum ShortcutRunner {
             return nil
         }
         // Don't let a stuck CLI freeze the command bar; terminate after a short wait.
-        let deadline = DispatchTime.now() + 1.5
+        let state = NSLock()
+        var finished = false
+        var timedOut = false
         let timeout = DispatchWorkItem {
-            if p.isRunning { p.terminate() }
+            state.lock()
+            defer { state.unlock() }
+            guard !finished, p.isRunning else { return }
+            timedOut = true
+            p.terminate()
         }
-        DispatchQueue.global().asyncAfter(deadline: deadline, execute: timeout)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5, execute: timeout)
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         timeout.cancel()
-        guard DispatchTime.now() < deadline, p.terminationStatus == 0 else {
-            Log.write("shortcuts list exited \(p.terminationStatus)")
+        state.lock()
+        finished = true
+        let didTimeout = timedOut
+        state.unlock()
+        guard !didTimeout, p.terminationReason == .exit, p.terminationStatus == 0 else {
+            Log.write(didTimeout ? "shortcuts list timed out" : "shortcuts list exited \(p.terminationStatus)")
             return nil
         }
         return parseList(String(decoding: data, as: UTF8.self))

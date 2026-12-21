@@ -237,7 +237,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             } else if !loadingShortcuts, let names = ShortcutRunner.list(completion: { [weak self] success in
                 guard let self else { return }
                 self.loadingShortcuts = false
-                guard !self.isHidden, !self.findMode, ShortcutRunner.query(from: self.field.stringValue) != nil else { return }
+                guard self.isOpen, !self.findMode, ShortcutRunner.query(from: self.field.stringValue) != nil else { return }
                 self.refresh(shortcutLoadFailed: !success)
             }) {
                 shortcuts = shortcutItems(name, names: names, limit: style.commandBarMaxResults)
