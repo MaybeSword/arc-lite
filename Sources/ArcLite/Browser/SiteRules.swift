@@ -34,7 +34,8 @@ enum SiteRules {
     }
 
     static func matches(host: String, domain: String) -> Bool {
-        let h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while h.hasSuffix(".") { h.removeLast() }
         let d = normalizeDomain(domain)
         guard !h.isEmpty, !d.isEmpty else { return false }
         return h == d || h.hasSuffix("." + d)
@@ -106,4 +107,20 @@ enum SiteRules {
     html{filter:invert(1) hue-rotate(180deg)!important;background:#fff!important}
     img,video,picture,canvas,svg,iframe,[style*="background-image"]{filter:invert(1) hue-rotate(180deg)!important}
     """
+
+    /// User script that applies `darkCSS` using the same last-match-wins semantics as `rule(for:in:)`.
+    /// Returns `nil` when no rule enables `dark`.
+    static func darkFilterJS(for rules: [Rule]) -> String? {
+        guard rules.contains(where: \.dark) else { return nil }
+        let entries = rules.map { "[\(UserCSS.jsString($0.domain)),\($0.dark ? "true" : "false")]" }.joined(separator: ",")
+        let css = UserCSS.jsString(darkCSS)
+        return """
+        (function(){var h=String(location.hostname||'').toLowerCase().replace(/\\.+$/,'');if(!h)return;\
+        var r=[\(entries)],dark=false;\
+        for(var i=r.length-1;i>=0;i--){var d=r[i][0];if(h===d||h.slice(-(d.length+1))==='.'+d){dark=r[i][1];break;}}\
+        if(!dark)return;var css=\(css);function put(){var e=document.getElementById('arclite-site-rules-dark');\
+        if(!e){e=document.createElement('style');e.id='arclite-site-rules-dark';(document.head||document.documentElement).appendChild(e);}\
+        e.textContent=css;}if(document.documentElement)put();else document.addEventListener('DOMContentLoaded',put);})();
+        """
+    }
 }

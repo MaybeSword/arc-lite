@@ -29,32 +29,22 @@ extension BrowserController {
         if rule.reader { tab.wantsReaderMode = true }
     }
 
-    /// Turns Reader Mode on for a tab that wants it by default, once its page has a title (an article
-    /// loaded enough for the reader script to find content). Tried again on the next navigation if it
-    /// didn't find an article (e.g. the first load was a redirect or login page).
+    /// Turns Reader Mode on for a tab that wants it by default, once an article loads. Tried again on
+    /// the next navigation if no article was found (e.g. the first load was a redirect or login page).
     func applyReaderDefaultIfNeeded(_ tab: Tab) {
-        guard tab.wantsReaderMode, tab === activeTab else { return }
+        guard tab.wantsReaderMode, let w = tab.webView else { return }
         tab.wantsReaderMode = false
-        perform("reader-mode")
+        w.evaluateJavaScript(Self.readerScript, in: nil, in: .defaultClient) { [weak tab] r in
+            if case .success(let v) = r, v as? String == "none" { tab?.wantsReaderMode = true }
+        }
     }
 
     // MARK: Dark filter
 
-    /// Injected in every page; looks up its own hostname against the dark-site list at runtime, the
-    /// same way `UserCSS` matches site CSS, so one script (not rebuilt per navigation) covers every
-    /// `site = domain: dark` rule.
+    /// Injected in every page; looks up its own hostname against all rules in reverse order (last
+    /// match wins, matching `SiteRules.rule(for:in:)`), so a later rule without `dark` turns it off.
     func installSiteRulesDarkFilter(_ cfg: WKWebViewConfiguration) {
-        let domains = siteRules.filter(\.dark).map(\.domain)
-        guard !domains.isEmpty else { return }
-        let list = domains.map { UserCSS.jsString($0) }.joined(separator: ",")
-        let css = UserCSS.jsString(SiteRules.darkCSS)
-        let source = """
-        (function(){var h=String(location.hostname||'').toLowerCase().replace(/\\.+$/,''),d=[\(list)],hit=false;\
-        for(var i=0;i<d.length;i++){if(h===d[i]||h.slice(-(d[i].length+1))==='.'+d[i]){hit=true;break;}}\
-        if(!hit)return;var css=\(css);function put(){var e=document.getElementById('arclite-site-rules-dark');\
-        if(!e){e=document.createElement('style');e.id='arclite-site-rules-dark';(document.head||document.documentElement).appendChild(e);}\
-        e.textContent=css;}if(document.documentElement)put();else document.addEventListener('DOMContentLoaded',put);})();
-        """
+        guard let source = SiteRules.darkFilterJS(for: siteRules) else { return }
         cfg.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
                                                              forMainFrameOnly: false, in: .defaultClient))
     }

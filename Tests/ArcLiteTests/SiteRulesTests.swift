@@ -101,4 +101,23 @@ final class SiteRulesTests: XCTestCase {
         let r = SiteRules.parse("example.com: mute")!
         for h in 0...23 { XCTAssertFalse(SiteRules.isBlocked(r, atHour: h)) }
     }
+
+    func testMatchesHostWithTrailingDot() {
+        XCTAssertTrue(SiteRules.matches(host: "example.com.", domain: "example.com"))
+        XCTAssertTrue(SiteRules.matches(host: "mail.google.com...", domain: "google.com"))
+    }
+
+    // MARK: Dark filter JS
+
+    func testDarkFilterJSNilWhenNoDarkRules() {
+        XCTAssertNil(SiteRules.darkFilterJS(for: [SiteRules.parse("example.com: mute")!]))
+        XCTAssertNil(SiteRules.darkFilterJS(for: []))
+    }
+
+    func testDarkFilterJSIncludesOverridingRulesInOrder() {
+        let rules = [SiteRules.parse("google.com: dark")!, SiteRules.parse("docs.google.com: reader")!]
+        let js = SiteRules.darkFilterJS(for: rules)
+        XCTAssertNotNil(js)
+        XCTAssertTrue(js?.contains("[\"google.com\",true],[\"docs.google.com\",false]") == true)
+    }
 }

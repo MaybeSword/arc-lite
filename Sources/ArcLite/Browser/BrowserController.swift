@@ -1568,7 +1568,9 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             decisionHandler(.cancel); return
         }
         if navigationAction.shouldPerformDownload { decisionHandler(.download); return }
-        if siteRule(for: navigationAction.request.url)?.nojs == true { preferences.allowsContentJavaScript = false }
+        if navigationAction.targetFrame?.isMainFrame == true, siteRule(for: navigationAction.request.url)?.nojs == true {
+            preferences.allowsContentJavaScript = false
+        }
         // Tracking parameters (utm_*, fbclid, ...) come off before the page loads. A site that
         // redirects straight back to the tracked URL is let through, so this can never loop.
         if navigationAction.targetFrame?.isMainFrame == true, config.bool("clean-links"), navigationAction.request.httpMethod == "GET",
