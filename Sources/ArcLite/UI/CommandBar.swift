@@ -294,7 +294,12 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             let n = browser.config.int("command-bar-history-results")
             let h = historyItems(q, limit: n, newTab: newTab, skipOpen: true)
             out += h
-            out += archiveItems(q, limit: n - h.count)
+            let a = archiveItems(q, limit: n - h.count)
+            out += a
+            let shown = Set(browser.spaces.flatMap(\.allTabs).compactMap { $0.url?.absoluteString })
+                .union(browser.history.search(q, limit: n).map(\.url))
+                .union(browser.archive.search(q, limit: n).map(\.url))
+            out += pageIndexItems(q, excluding: shown, limit: n, newTab: newTab)
         }
         // Commands.
         for c in commands where !exact.contains(where: { $0.title == c.title }) && !promoted.contains(where: { $0.title == c.title }) {
@@ -341,6 +346,19 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             Item(title: a.title.isEmpty ? a.url : a.title,
                  subtitle: "\(a.auto ? "Archived" : "Closed") · \(a.space) · \(Self.ago.localizedString(for: a.closedAt, relativeTo: Date()))",
                  icon: "archive") { [weak browser] in browser?.reopen(a) }
+        }
+    }
+
+    /// On-device page-index matches: full-text hits with a snippet, ranked and deduped by
+    /// PageSearchRanking so pages already shown as tabs/history/archive rows aren't repeated.
+    private func pageIndexItems(_ q: String, excluding shown: Set<String>, limit: Int, newTab: Bool) -> [Item] {
+        guard limit > 0 else { return [] }
+        let matches = browser.pageIndex.search(q, limit: limit + shown.count)
+        let rows = PageSearchRanking.merge(matches: matches, excluding: shown, limit: limit)
+        return rows.map { row in
+            Item(title: row.title, subtitle: row.snippet, icon: "clock") { [weak browser] in
+                browser?.navigate(row.url, newTab: newTab || Self.commandHeld)
+            }
         }
     }
 

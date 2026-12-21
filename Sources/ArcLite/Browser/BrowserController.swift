@@ -1648,6 +1648,15 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         }
         let visible = isPeek(webView) || tab(for: webView).map { t in windows.contains { $0.activeTab === t.0 } } == true
         if visible { showNotice(e.localizedDescription) }
+        showSavedCopyIfAvailable(webView, failingURL: e.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? webView.url)
+    }
+
+    /// A saved reader copy stands in when the live page is gone or fails to load, so a page once
+    /// read (and indexed) stays reachable even offline or after the site disappears.
+    private func showSavedCopyIfAvailable(_ webView: WKWebView, failingURL: URL?) {
+        guard let failingURL, let copy = pageIndex.savedCopy(url: failingURL.absoluteString), !copy.html.isEmpty else { return }
+        let banner = "<div style='background:#fff3cd;color:#664d03;font:13px -apple-system;padding:8px 14px;border-bottom:1px solid #e0c36a'>Showing a saved copy — the live page didn't load.</div>"
+        webView.loadHTMLString(banner + copy.html, baseURL: failingURL)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
