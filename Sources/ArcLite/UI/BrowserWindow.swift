@@ -237,8 +237,8 @@ final class BrowserWindow: NSObject {
         if style.moves { style.animate { [self] in layoutViews() } } else { layoutViews() }
     }
 
-    func showNotice(_ text: String) {
-        notice.show(text, duration: config.duration("notice-duration"))
+    func showNotice(_ text: String, onOpen: (() -> Void)? = nil) {
+        notice.show(text, duration: config.duration("notice-duration"), onOpen: onOpen)
         root.needsLayout = true
     }
 

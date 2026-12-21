@@ -152,6 +152,8 @@ final class NoticeView: NSView {
     private let surface = GlassSurface()
     private let icon = NSImageView()
     private let label = NSTextField(labelWithString: "")
+    private let button = NSButton(title: "Open anyway", target: nil, action: nil)
+    private var onOpen: (() -> Void)?
     private var hideWork: DispatchWorkItem?
     private var style = UIStyle.current
 
@@ -164,15 +166,22 @@ final class NoticeView: NSView {
         label.textColor = .labelColor
         icon.image = Icon.image("info")
         icon.contentTintColor = .secondaryLabelColor
-        for v in [icon, label] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; surface.content.addSubview(v) }
+        button.target = self
+        button.action = #selector(openAnyway)
+        button.controlSize = .small
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let row = NSStackView(views: [label, button])
+        row.spacing = 10
+        row.alignment = .centerY
+        for v in [icon, row] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; surface.content.addSubview(v) }
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: surface.content.leadingAnchor, constant: 14),
             icon.centerYAnchor.constraint(equalTo: surface.content.centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 16),
             icon.heightAnchor.constraint(equalToConstant: 16),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
-            label.trailingAnchor.constraint(equalTo: surface.content.trailingAnchor, constant: -16),
-            label.centerYAnchor.constraint(equalTo: surface.content.centerYAnchor),
+            row.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            row.trailingAnchor.constraint(equalTo: surface.content.trailingAnchor, constant: -16),
+            row.centerYAnchor.constraint(equalTo: surface.content.centerYAnchor),
         ])
         shadow = NSShadow()
         layer?.shadowOpacity = 0.18
@@ -188,7 +197,15 @@ final class NoticeView: NSView {
 
     var preferredHeight: CGFloat { (style.font.pointSize * 2.8).rounded() }
 
-    func show(_ text: String, duration: TimeInterval) {
+    @objc private func openAnyway() {
+        guard let action = onOpen else { return }
+        hide()
+        action()
+    }
+
+    func show(_ text: String, duration: TimeInterval, onOpen: (() -> Void)? = nil) {
+        self.onOpen = onOpen
+        button.isHidden = onOpen == nil
         style = UIStyle.current
         label.font = .systemFont(ofSize: style.font.pointSize, weight: .medium)
         surface.configure(style: style, radius: preferredHeight / 2, material: .hudWindow)
@@ -215,9 +232,17 @@ final class NoticeView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + max(duration, 1), execute: w)
     }
 
-    var preferredWidth: CGFloat { (label.attributedStringValue.size().width + 14 + 16 + 8 + 16 + 6).rounded(.up) }
+    var preferredWidth: CGFloat {
+        let extra = button.isHidden ? 0 : button.intrinsicContentSize.width + 10
+        return (label.attributedStringValue.size().width + 14 + 16 + 8 + 16 + 6 + extra).rounded(.up)
+    }
 
     func hide() {
-        style.animate({ [self] in animator().alphaValue = 0 }) { [weak self] in self?.isHidden = true }
+        onOpen = nil
+        hideWork?.cancel()
+        hideWork = nil
+        style.animate({ [self] in animator().alphaValue = 0 }) { [weak self] in
+            if self?.hideWork == nil { self?.isHidden = true }
+        }
     }
 }
