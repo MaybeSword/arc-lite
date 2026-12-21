@@ -227,6 +227,14 @@ final class CommandBar: NSView, NSTextFieldDelegate {
             needsLayout = true
             return
         }
+        // "Run Shortcut <name>" lists matching macOS Shortcuts.
+        if let shortcuts = shortcutItems(q, limit: style.commandBarMaxResults) {
+            items = shortcuts
+            selected = 0
+            renderRows()
+            needsLayout = true
+            return
+        }
         // "history:" and "archive:" list only those, newest or best first.
         for (prefix, archiveOnly) in [("history:", false), ("archive:", true)] where lq.hasPrefix(prefix) {
             let rest = String(q.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
@@ -258,6 +266,7 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         let exact = commands.filter { $0.title.lowercased() == lq }
         let promoted = lq.count >= 2 ? commands.filter { Self.startsWord($0.title, lq) && $0.title.lowercased() != lq } : []
         out += exact
+        out += smartItems(q)
         if !q.isEmpty {
             let (url, isSearch) = browser.resolveInput(q)
             let site = browser.searchSite(q)

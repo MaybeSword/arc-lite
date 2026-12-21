@@ -412,6 +412,9 @@ final class BrowserController: NSObject, NSWindowDelegate {
             .init(title: "Open Config File", subtitle: "Edit in your text editor", icon: "document") { [weak self] in self?.perform("open-config") },
             .init(title: "Import from Arc", subtitle: "Spaces, tabs, history, sign-ins, passwords and addresses", icon: "download") { [weak self] in self?.perform("import-arc") },
             .init(title: "Fill Address", subtitle: "Fill this page’s form from a saved address", icon: "document") { [weak self] in self?.perform("fill-address") },
+            .init(title: "Run Shortcut", subtitle: "Run a macOS Shortcut by name", icon: "code") { [weak self] in
+                self?.commandBar.show(newTab: true, text: "Run Shortcut ", selectAll: false)
+            },
             .init(title: "Toggle Sidebar", subtitle: "", icon: "sidebar-left") { [weak self] in self?.perform("toggle-sidebar") },
             .init(title: "Show Log", subtitle: Log.url.lastPathComponent, icon: "log") { NSWorkspace.shared.open(Log.url) },
             .init(title: "Search History", subtitle: "Pages you visited", icon: "clock") { [weak self] in
