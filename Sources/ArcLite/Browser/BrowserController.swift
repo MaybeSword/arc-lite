@@ -950,7 +950,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
         let snap = lifecycleSnapshot()
         let byID = Dictionary(snap.map { ($0.0.id, ($0.1, $0.2)) }, uniquingKeysWith: { a, _ in a })
         var changed = false
-        for (id, action) in TabLifecycle.decide(snap.map(\.0), now: Date(), policy: .init(config: config)) {
+        let onBattery = PowerSource.isOnBattery
+        for (id, action) in TabLifecycle.decide(snap.map(\.0), now: Date(), policy: .init(config: config), onBattery: onBattery) {
             guard let (t, s) = byID[id] else { continue }
             switch action {
             case .archive:

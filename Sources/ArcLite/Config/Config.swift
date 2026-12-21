@@ -448,7 +448,7 @@ struct Config: Equatable {
 
         Text readability always wins over color choice: any text color (including a manual `foreground-color` or an accent used for text) is lightened or darkened until it reaches `min-text-contrast` against the computed sidebar background.
 
-        Tabs: `tab-freeze-exclude` beats both timeouts. The active tab is never frozen or discarded. Pinned tabs are frozen and discarded like others but never archived.
+        Tabs: `tab-freeze-exclude` beats both timeouts. On battery power `battery-freeze-after` (when set) replaces `tab-freeze-timeout` as the freeze threshold, so background tabs pause sooner; it never changes discarding or archiving. The active tab is never frozen or discarded. Pinned tabs are frozen and discarded like others but never archived.
 
         ## Options
 

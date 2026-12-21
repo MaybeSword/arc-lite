@@ -55,19 +55,28 @@ enum TabLifecycle {
         var suspendPinned = false
         /// Total memory ArcLite may use before background tabs are unloaded to bring it back down. 0 = off.
         var memoryBudget: UInt64 = 0
+        /// On battery power, freeze after this long instead of `freezeAfter`. 0 = off (use `freezeAfter`).
+        var batteryFreezeAfter: TimeInterval = 0
 
         init(freezeAfter: TimeInterval = 0, discardAfter: TimeInterval = 0, archiveAfter: TimeInterval = 0,
-             exclude: [String] = [], pressureKeep: Int = 0, suspendPinned: Bool = false, memoryBudget: UInt64 = 0) {
+             exclude: [String] = [], pressureKeep: Int = 0, suspendPinned: Bool = false, memoryBudget: UInt64 = 0,
+             batteryFreezeAfter: TimeInterval = 0) {
             self.freezeAfter = freezeAfter; self.discardAfter = discardAfter; self.archiveAfter = archiveAfter
             self.exclude = exclude; self.pressureKeep = pressureKeep; self.suspendPinned = suspendPinned
-            self.memoryBudget = memoryBudget
+            self.memoryBudget = memoryBudget; self.batteryFreezeAfter = batteryFreezeAfter
         }
 
         init(config c: Config) {
             self.init(freezeAfter: c.duration("tab-freeze-timeout"), discardAfter: c.duration("tab-discard-timeout"),
                       archiveAfter: c.duration("tab-archive-timeout"), exclude: c.all("tab-freeze-exclude"),
                       pressureKeep: c.int("tab-memory-pressure-keep"), suspendPinned: c.bool("tab-discard-pinned"),
-                      memoryBudget: c.bytes("memory-budget"))
+                      memoryBudget: c.bytes("memory-budget"), batteryFreezeAfter: c.duration("battery-freeze-after"))
+        }
+
+        /// Idle threshold for freezing: `batteryFreezeAfter` replaces `freezeAfter` only on battery
+        /// and only when set (0 = off).
+        func freezeThreshold(onBattery: Bool) -> TimeInterval {
+            onBattery && batteryFreezeAfter > 0 ? batteryFreezeAfter : freezeAfter
         }
     }
 
@@ -90,14 +99,15 @@ enum TabLifecycle {
         }
     }
 
-    /// The action for one tab.
-    static func action(for t: TabInfo, now: Date, policy p: Policy) -> Action {
+    /// The action for one tab. `onBattery` selects `batteryFreezeAfter` as the freeze threshold when set.
+    static func action(for t: TabInfo, now: Date, policy p: Policy, onBattery: Bool = false) -> Action {
         if t.isActive || t.busy { return .none }
         let idle = now.timeIntervalSince(t.lastUsed)
         if p.archiveAfter > 0, !t.pinned, !t.isSpaceSelection, idle > p.archiveAfter { return .archive }
         guard canSuspend(t, policy: p) else { return .none }
         if p.discardAfter > 0, idle > p.discardAfter { return .discard }
-        if p.freezeAfter > 0, idle > p.freezeAfter, !t.frozen { return .freeze }
+        let freezeAfter = p.freezeThreshold(onBattery: onBattery)
+        if freezeAfter > 0, idle > freezeAfter, !t.frozen { return .freeze }
         return .none
     }
 
@@ -115,9 +125,9 @@ enum TabLifecycle {
     }
 
     /// Actions for every tab that needs one, in input order.
-    static func decide(_ tabs: [TabInfo], now: Date, policy: Policy) -> [(UUID, Action)] {
+    static func decide(_ tabs: [TabInfo], now: Date, policy: Policy, onBattery: Bool = false) -> [(UUID, Action)] {
         tabs.compactMap { t in
-            let a = action(for: t, now: now, policy: policy)
+            let a = action(for: t, now: now, policy: policy, onBattery: onBattery)
             return a == .none ? nil : (t.id, a)
         }
     }
