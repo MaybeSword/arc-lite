@@ -269,6 +269,9 @@ enum Schema {
         OptionDef(key: "tab-discard-keep-history", kind: .bool, defaults: ["true"],
                   description: "Discarded tabs remember back/forward history and scroll position and restore them when reloaded.",
                   category: "Tabs"),
+        OptionDef(key: "memory-budget", kind: .custom("size (e.g. 2GB, 512MB) or 0", validateMemoryBudget), defaults: ["0"],
+                  description: "When ArcLite's total memory goes over this, least recently used background tabs are unloaded until it's back under budget. 0 = off.",
+                  category: "Tabs"),
 
         // History
         OptionDef(key: "history", kind: .bool, defaults: ["true"],
@@ -396,6 +399,9 @@ enum Schema {
                   category: "Pages"),
         OptionDef(key: "user-agent", kind: .string, defaults: [],
                   description: "Custom user agent. Empty = Safari's. Applies to new tabs.", category: "Pages"),
+        OptionDef(key: "link-hints-enabled", kind: .bool, defaults: ["true"],
+                  description: "Press F on a page (not while typing in a field) to label every link with letters; type a label to click it, hold Shift to open it in a background tab. Escape cancels.",
+                  category: "Pages"),
         OptionDef(key: "remote-control", kind: .bool, defaults: ["false"],
                   description: "Let scripts and coding agents (Claude Code, Codex, through ArcLite --mcp) drive ArcLite: open pages, read them, click, type and take screenshots. Listens on 127.0.0.1 only and needs the token in remote-control.json next to this file. Anything with that token can act as you on sites you're signed in to.",
                   category: "Pages"),
@@ -435,6 +441,10 @@ enum Schema {
         if p.count > 1, !p[1].isEmpty, p[1] != "auto", ConfigValue.rgba(p[1]) == nil { return "space color \"\(p[1])\" is not auto or #rrggbb" }
         if p.count > 3 { return "space takes Name,color,icon" }
         return nil
+    }
+
+    static func validateMemoryBudget(_ v: String) -> String? {
+        ConfigValue.bytes(v) == nil ? "expected a size like 2GB or 512MB, got \"\(v)\"" : nil
     }
 
     static func validateSiteCSS(_ v: String) -> String? {

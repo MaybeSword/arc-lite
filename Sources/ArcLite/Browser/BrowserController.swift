@@ -57,7 +57,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     let pageTools = PageToolsState(directory: SavedState.directory)
 
     /// Peek web views and the Space whose cookies they use.
-    private var peekSpaces: [ObjectIdentifier: Space] = [:]
+    var peekSpaces: [ObjectIdentifier: Space] = [:]
 
     var activeSpace: Space { current.activeSpace }
     var activeTab: Tab? { current.activeTab }
@@ -183,6 +183,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         archive.keep = c.duration("archive-keep")
         archive.prune()
         if changed.contains(where: { ["youtube-", "instagram-", "tiktok-"].contains(where: $0.hasPrefix) }) { pushSiteTweaks() }
+        if changed.contains("link-hints-enabled") { pushLinkHints() }
         if changed.contains("remote-control") || changed.contains("remote-control-port") {
             MainActor.assumeIsolated {
                 RemoteControl.shared.browser = self
@@ -748,6 +749,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         configurePageTools(cfg)
         installSiteTweaks(cfg)
         installSiteRulesDarkFilter(cfg)
+        installLinkHints(cfg)
         installRemoteFrames(cfg)
         // Without this the user agent has no "Version/… Safari/…" part and sites like Gmail call the
         // browser unsupported. ArcLite runs the system's WebKit, the same engine as the installed Safari.
@@ -926,7 +928,37 @@ final class BrowserController: NSObject, NSWindowDelegate {
             case .none: break
             }
         }
+        if enforceMemoryBudget() { changed = true }
         if changed { rebuildSidebars(); scheduleSave() }
+    }
+
+    /// Unloads least recently used background tabs until total memory (app + unique WebContent processes)
+    /// is back under the configured budget. Takes a fresh snapshot so tabs just archived/discarded aren't
+    /// counted or selected again.
+    private func enforceMemoryBudget() -> Bool {
+        let policy = TabLifecycle.Policy(config: config)
+        guard policy.memoryBudget > 0 else { return false }
+        let snap = lifecycleSnapshot()
+        var footprints: [pid_t: UInt64] = [:]
+        var totalBytes = MemoryStats.appFootprint
+        let infos: [TabLifecycle.TabInfo] = snap.map { info, t, _ in
+            var copy = info
+            if let w = t.webView, let pid = MemoryStats.webProcessID(of: w) {
+                if let cached = footprints[pid] {
+                    copy.bytes = cached
+                } else if let bytes = MemoryStats.footprint(of: pid) {
+                    footprints[pid] = bytes
+                    totalBytes += bytes
+                    copy.bytes = bytes
+                }
+            }
+            return copy
+        }
+        let victims = Set(TabLifecycle.budgetVictims(infos, totalBytes: totalBytes, policy: policy))
+        guard !victims.isEmpty else { return false }
+        for (info, t, _) in snap where victims.contains(info.id) { unload(t) }
+        Log.write("memory budget: unloaded \(victims.count) tab(s)")
+        return true
     }
 
     private func relieveMemoryPressure(_ level: TabLifecycle.Pressure) {
@@ -1403,6 +1435,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
 extension BrowserController: WKScriptMessageHandler {
     /// Media playing reports from MediaTracker's user script.
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        if handleLinkHintsMessage(m) { return }
         guard let w = m.webView, let (t, _) = tab(for: w) else { return }
         if m.name == TabLifecycle.Scroll.handler, m.frameInfo.isMainFrame { t.scroll.report(m.body) }
         guard m.name == MediaTracker.handlerName else { return }
