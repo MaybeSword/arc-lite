@@ -60,6 +60,7 @@ final class Tab {
     var webView: WKWebView?
     var lastActive: Date
     var frozen = false
+    var showingFocusBlock = false
     /// Volume Master style gain for this tab (1 = 100%, up to SiteTweaks.maxVolume). Not saved.
     var volume: Double = 1
     /// Page muted (mute-tab). Not saved.

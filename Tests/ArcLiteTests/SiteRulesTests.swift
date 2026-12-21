@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import ArcLite
 
@@ -119,5 +120,23 @@ final class SiteRulesTests: XCTestCase {
         let js = SiteRules.darkFilterJS(for: rules)
         XCTAssertNotNil(js)
         XCTAssertTrue(js?.contains("[\"google.com\",true],[\"docs.google.com\",false]") == true)
+    }
+}
+
+extension SiteRulesTests {
+    func testFocusHoursForLiveAndDiscardedTabs() {
+        let rules = ["example.org: block=22-6", "work.example.org: mute"].compactMap(SiteRules.parse)
+        let saved = URL(string: "https://example.org/article")
+        func blocked(_ live: String?, _ hour: Int) -> Bool {
+            SiteRules.shouldBlockTab(liveURL: live.flatMap { URL(string: $0) }, savedURL: saved,
+                                     rules: rules, hour: hour)
+        }
+        XCTAssertTrue(blocked(nil, 22))
+        XCTAssertTrue(blocked("about:blank", 5))
+        XCTAssertFalse(blocked(nil, 6))
+        XCTAssertTrue(blocked("https://news.example.org/new#section", 0))
+        XCTAssertFalse(blocked("https://work.example.org/", 23))
+        XCTAssertFalse(blocked("https://other.org/", 23))
+        XCTAssertFalse(SiteRules.shouldBlockTab(liveURL: nil, savedURL: nil, rules: rules, hour: 22))
     }
 }

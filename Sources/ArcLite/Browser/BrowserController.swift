@@ -575,6 +575,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     /// (a Space switch shows its selected tab without going through select).
     func ensureLoaded(_ tab: Tab, in space: Space) {
         if tab.webView == nil { load(tab, in: space) }
+        if enforceFocusHours(tab) { return }
         if tab.frozen { thaw(tab) }
     }
 
@@ -836,6 +837,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         // At launch, wait (briefly) for last launch's filter lists so restored pages load filtered.
         contentBlocker.whenReady { [weak self, weak w, weak tab] in
             guard let self, let w, let tab, tab.webView === w else { return }
+            guard !self.enforceFocusHours(tab) else { return }
             if !self.restoreInteraction(tab, into: w), let u = tab.url { w.open(u) }
         }
     }
@@ -871,6 +873,8 @@ final class BrowserController: NSObject, NSWindowDelegate {
                 // A web view torn down or reset mid-load reports about:blank; keep the real address.
                 if u.absoluteString == "about:blank", let old = tab.url, old.absoluteString != "about:blank" { return }
                 tab.url = u
+                tab.showingFocusBlock = false
+                self?.checkFocusAfterURLChange(tab, view: w)
                 self?.tabChanged(tab)
             },
             w.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in self?.sidebar.updateAddress() },
@@ -902,6 +906,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         tab.webView?.removeFromSuperview()
         LeakWatch.watch(tab.webView, what: "web view of closed tab \(tab.url?.host ?? "?")")
         tab.webView = nil
+        tab.showingFocusBlock = false
         tab.frozen = false
         tab.loadedAt = nil
         tab.playingFrames = []
@@ -982,6 +987,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
     }
 
     private func lifecycleTick() {
+        enforceFocusHoursForLoadedTabs()
         let snap = lifecycleSnapshot()
         let byID = Dictionary(snap.map { ($0.0.id, ($0.1, $0.2)) }, uniquingKeysWith: { a, _ in a })
         var changed = false
@@ -1056,7 +1062,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         t.frozen = true
     }
 
-    private func thaw(_ t: Tab) {
+    func thaw(_ t: Tab) {
         t.webView?.setAllMediaPlaybackSuspended(false)
         t.webView?.evaluateJavaScript("(window.__arclitePaused || []).forEach(a => a.play()); window.__arclitePaused = null; 0",
                                       in: nil, in: .defaultClient) { _ in }
@@ -1068,7 +1074,7 @@ final class BrowserController: NSObject, NSWindowDelegate {
         guard let view = t.webView else { return }
         let keep = config.bool("tab-discard-keep-history")
         t.scroll.unload(url: keep ? view.url : nil)
-        if keep, let st = view.interactionState {
+        if keep, !t.showingFocusBlock, let st = view.interactionState {
             t.savedInteraction = (st, t.url)
         }
         destroy(t)
@@ -1628,6 +1634,7 @@ extension BrowserController: WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
             if let sp = peekSpace { indexPageIfNeeded(webView, isPrivate: sp.isPrivate) }
             return
         }
+        guard !t.showingFocusBlock else { return }
         if PrivateBrowsing.recordsHistory(isPrivate: s.isPrivate), config.bool("history"), let u = webView.url {
             history.record(url: u, title: webView.title ?? t.title, space: s.spec.name)
         }
