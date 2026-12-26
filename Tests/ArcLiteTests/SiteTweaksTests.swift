@@ -1,7 +1,54 @@
+import JavaScriptCore
 import XCTest
 @testable import ArcLite
 
 final class SiteTweaksTests: XCTestCase {
+    func testYouTubeEnforcement() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail(error?.toString() ?? "JavaScript error") }
+        js.evaluateScript("""
+        const window = this, location = {hostname:'www.youtube.com'}, listeners = {};
+        const flags = {enable_adblock_detection:true, age_enforcement:true};
+        window.ytcfg = {get:key => key === 'EXPERIMENT_FLAGS' ? flags : null};
+        class Response {}
+        function setInterval() {}
+        let notify, options, removed = 0, resumed = 0;
+        class MutationObserver {
+            constructor(callback) { notify = callback; }
+            observe(target, opts) { if (target === document) options = opts; }
+        }
+        const video = {paused:true, play(){ resumed++; return Promise.resolve(); }};
+        const player = {classList:{remove(){}}, querySelector:()=>video};
+        const style = {overflow:'hidden', removeProperty(k){ delete this[k]; }};
+        const document = {
+            body:{style}, addEventListener(k,f){ listeners[k] = f; },
+            querySelector:s=>s === '.html5-video-player' ? player : null,
+            querySelectorAll:()=>[], createTreeWalker:()=>({nextNode:()=>false})
+        };
+        const NodeFilter = {SHOW_ELEMENT:1};
+        const box = {remove(){ removed++; }, closest(){ return this; }, getAttribute:()=>null};
+        function insert(localName, textContent) {
+            box.textContent = textContent;
+            const node = {localName, nodeType:1, isConnected:true, parentElement:box,
+                          matches:()=>false, closest:()=>box, getAttribute:()=>null};
+            notify([{addedNodes:[node]}]);
+        }
+        """)
+        js.evaluateScript(SiteTweaks.youtubeAdsScript)
+        js.evaluateScript("listeners.DOMContentLoaded()")
+        XCTAssertTrue(js.evaluateScript("!flags.enable_adblock_detection && flags.age_enforcement")!.toBool())
+        XCTAssertTrue(js.evaluateScript("options.childList && options.subtree")!.toBool())
+        js.evaluateScript("insert('span', 'Save to playlist')")
+        XCTAssertTrue(js.evaluateScript("removed === 0 && style.overflow === 'hidden'")!.toBool())
+        js.evaluateScript("listeners.playing({target:video}); insert('ytd-enforcement-message-view-model', '')")
+        XCTAssertTrue(js.evaluateScript("removed === 1 && resumed === 1 && !style.overflow")!.toBool())
+        js.evaluateScript("let now = 0; Date.now = () => now; listeners.pause({target:video}); now = 1000")
+        js.evaluateScript("insert('span', 'You may be using an ad blocker')")
+        XCTAssertTrue(js.evaluateScript("removed === 2 && resumed === 1")!.toBool())
+        js.evaluateScript("insert('span', 'Video player will be blocked after 3 videos')")
+        XCTAssertTrue(js.evaluateScript("removed === 3")!.toBool())
+    }
+
     func d(_ s: String, _ t: SiteTweaks = SiteTweaks()) -> SiteTweaks.Decision { t.decide(URL(string: s)!) }
 
     func testYouTubeShortsOpenAsVideos() {

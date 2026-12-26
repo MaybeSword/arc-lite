@@ -95,6 +95,78 @@ struct SiteTweaks: Equatable, Codable {
             Object.defineProperty(window, name, { configurable: true, get: () => v, set: x => { v = prune(x); } });
         } catch {}
     }
+    // Keep the shared popup container alive for subsequent menus and dialogs.
+    const dialog = 'dialog,tp-yt-paper-dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"]';
+    const overlay = dialog + ',ytd-popup-container > *,.ytp-error,ytd-modal-with-title-and-button-renderer,[class~="modal"],[class~="overlay"],[class$="-modal"],[class$="-overlay"]';
+    const marker = /\bad[-_ ]?block|enforcement[-_ ]?(message|dialog|modal|overlay)|player[-_ ]?blocked/i;
+    const warning = /\bad.?blockers?\b|video player (?:will be|is|has been) blocked/i;
+    const disableDetection = () => {
+        const flags = window.ytcfg?.get?.("EXPERIMENT_FLAGS");
+        if (!flags) return;
+        for (const key of Object.keys(flags)) {
+            if (/(^|_)ad(_?block|s?_enforcement)/i.test(key) && flags[key] === true) flags[key] = false;
+        }
+    };
+    document.addEventListener("DOMContentLoaded", disableDetection);
+    document.addEventListener("yt-navigate-start", disableDetection);
+
+    // A synchronous pause queues a media event, so remember recent playback across
+    // the observer delivery without restarting a video the user left paused.
+    const playing = new WeakMap();
+    document.addEventListener("playing", e => playing.set(e.target, Infinity), true);
+    document.addEventListener("pause", e => {
+        if (playing.get(e.target) === Infinity) playing.set(e.target, Date.now() + 500);
+    }, true);
+    const recover = () => {
+        for (const el of [document.documentElement, document.body]) {
+            if (el && /^(hidden|clip)$/.test(el.style.overflow)) el.style.removeProperty("overflow");
+        }
+        const player = document.querySelector(".html5-video-player");
+        if (!player) return;
+        player.classList.remove("adblock-enforcement", "player-blocked");
+        const video = player.querySelector("video");
+        if (video && playing.get(video) > Date.now() && video.paused && !video.ended) video.play().catch(() => {});
+    };
+    // MutationObserver batches insertions before paint. Inspect only new branches
+    // and deduplicate candidates when a dialog is assembled in several steps.
+    new MutationObserver(records => {
+        const candidates = new Set();
+        const remove = new Set();
+        const inspect = el => {
+            if (el.matches(overlay)) candidates.add(el);
+            if (el.localName === "ytd-enforcement-message-view-model" ||
+                marker.test(el.localName) || marker.test(el.id) || marker.test(el.getAttribute("class"))) {
+                const box = el.closest(dialog) || el.closest(overlay);
+                if (box || el.localName.includes("-")) remove.add(box || el);
+            }
+        };
+        const roots = new Set();
+        for (const record of records) {
+            for (const node of record.addedNodes) {
+                if (!node.isConnected) continue;
+                const box = node.parentElement?.closest(overlay);
+                if (box) candidates.add(box);
+                if (node.nodeType === 1) roots.add(node);
+            }
+        }
+        for (const node of roots) {
+            if (roots.has(node.parentElement)) continue;
+            inspect(node);
+            const walk = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
+            while (walk.nextNode()) inspect(walk.currentNode);
+        }
+        for (const box of candidates) {
+            if (warning.test(box.getAttribute("aria-label")) || warning.test(box.textContent))
+                remove.add(box.closest(dialog) || box);
+        }
+        if (!remove.size) return;
+        for (const box of remove) box.remove();
+        if (!document.querySelector('dialog[open],[aria-modal="true"],tp-yt-paper-dialog[opened]')) {
+            document.querySelectorAll("tp-yt-iron-overlay-backdrop.opened").forEach(el => el.remove());
+            recover();
+        }
+    }).observe(document, { childList: true, subtree: true });
+
     // Whatever gets through: mute it, run it to the end, press skip.
     let saved = null;
     setInterval(() => {
