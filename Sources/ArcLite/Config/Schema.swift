@@ -324,8 +324,8 @@ enum Schema {
                   category: "Privacy"),
 
         // Sites
-        OptionDef(key: "youtube-block-ads", kind: .bool, defaults: ["true"],
-                  description: "Block YouTube video ads (removed from the player data; any that still start are muted and skipped) and hide feed ads. Applies to tabs opened after the change.",
+        OptionDef(key: "youtube-block-ads", kind: .bool, defaults: ["false"],
+                  description: "Block YouTube video ads (removed from the player data; any that still start are muted and skipped) and hide feed ads. Off by default: YouTube currently treats this script's presence as ad-blocker tampering and withholds the video entirely (a black, stuck player), on top of its usual anti-adblock wall. Turn it on with the command bar (\"YouTube: Block Ads\") if you want to risk it; general ad/tracker blocking (content-blocking) is unaffected either way. Applies to tabs opened after the change.",
                   category: "Sites"),
         OptionDef(key: "youtube-hide-shorts", kind: .bool, defaults: ["true"],
                   description: "Hide YouTube Shorts shelves, tabs and links; a Shorts link opens as a normal video.",

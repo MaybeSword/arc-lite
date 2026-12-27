@@ -168,7 +168,7 @@ Tabs: `tab-freeze-exclude` beats both timeouts. On battery power `battery-freeze
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `youtube-block-ads` | bool | `true` | Block YouTube video ads (removed from the player data; any that still start are muted and skipped) and hide feed ads. Applies to tabs opened after the change. |
+| `youtube-block-ads` | bool | `false` | Block YouTube video ads (removed from the player data; any that still start are muted and skipped) and hide feed ads. Off by default: YouTube currently treats this script's presence as ad-blocker tampering and withholds the video entirely (a black, stuck player), on top of its usual anti-adblock wall. Turn it on with the command bar ("YouTube: Block Ads") if you want to risk it; general ad/tracker blocking (content-blocking) is unaffected either way. Applies to tabs opened after the change. |
 | `youtube-hide-shorts` | bool | `true` | Hide YouTube Shorts shelves, tabs and links; a Shorts link opens as a normal video. |
 | `youtube-hide-recommendations` | bool | `false` | Hide YouTube's home feed, related videos and end-screen suggestions. Also in the command bar. |
 | `youtube-hide-comments` | bool | `false` | Hide comments under YouTube videos. |
